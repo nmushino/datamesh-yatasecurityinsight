@@ -1,0 +1,5 @@
+target/
+deploy/local/work/
+deploy/local.env
+.DS_Store
+__pycache__/

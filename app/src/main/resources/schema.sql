@@ -1,0 +1,110 @@
+CREATE TABLE IF NOT EXISTS run (
+  id             bigserial PRIMARY KEY,
+  target         text        NOT NULL,
+  mode           text        NOT NULL,
+  evaluated_at   timestamptz NOT NULL,
+  outcome        text        NOT NULL,
+  policy_version text        NOT NULL,
+  verdict        jsonb       NOT NULL,
+  results        jsonb       NOT NULL
+);
+ALTER TABLE run ADD COLUMN IF NOT EXISTS diff jsonb;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS report text;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS name text;
+CREATE TABLE IF NOT EXISTS finding (
+  target      text        NOT NULL,
+  mode        text        NOT NULL,
+  engine      text        NOT NULL,
+  fingerprint text        NOT NULL,
+  status      text        NOT NULL,
+  first_run   bigint      NOT NULL REFERENCES run (id),
+  last_run    bigint      NOT NULL REFERENCES run (id),
+  detail      jsonb       NOT NULL,
+  scope       jsonb       NOT NULL,
+  PRIMARY KEY (target, mode, engine, fingerprint)
+);
+ALTER TABLE finding ADD COLUMN IF NOT EXISTS assignee text;
+ALTER TABLE finding ADD COLUMN IF NOT EXISTS due date;
+CREATE TABLE IF NOT EXISTS target (
+  name            text PRIMARY KEY,
+  site            text        NOT NULL,
+  environment     text        NOT NULL,
+  status          text        NOT NULL,
+  config          jsonb       NOT NULL,
+  ownership_token text        NOT NULL,
+  requested_by    text        NOT NULL,
+  approved_by     text,
+  created_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS job (
+  id           bigserial PRIMARY KEY,
+  target       text        NOT NULL REFERENCES target (name),
+  requested_by text        NOT NULL,
+  status       text        NOT NULL,
+  stage        text,
+  message      text,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  started_at   timestamptz,
+  finished_at  timestamptz,
+  run_id       bigint REFERENCES run (id)
+);
+-- 画面に出す実行の記録。時刻と内容を1行ずつ
+ALTER TABLE job ADD COLUMN IF NOT EXISTS log text NOT NULL DEFAULT '';
+-- 画面キャプチャ。画面の値が写るので、撮る設定の対象の最新の1回分だけ
+CREATE TABLE IF NOT EXISTS screenshot (
+  id     bigserial PRIMARY KEY,
+  run_id bigint NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+  path   text   NOT NULL,
+  png    bytea  NOT NULL
+);
+CREATE TABLE IF NOT EXISTS exclusion (
+  id            bigserial PRIMARY KEY,
+  target        text        NOT NULL,
+  engine        text        NOT NULL,
+  fingerprint   text        NOT NULL,
+  reason        text        NOT NULL,
+  expires       date        NOT NULL,
+  status        text        NOT NULL,
+  requested_by  text        NOT NULL,
+  approved_by   text,
+  self_approved boolean     NOT NULL DEFAULT false,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS user_site (
+  username text NOT NULL,
+  site     text NOT NULL,
+  PRIMARY KEY (username, site)
+);
+CREATE TABLE IF NOT EXISTS schedule (
+  id         bigserial PRIMARY KEY,
+  target     text    NOT NULL REFERENCES target (name),
+  weekday    int,
+  time       text    NOT NULL,
+  enabled    boolean NOT NULL DEFAULT true,
+  last_date  date,
+  created_by text    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS setting (
+  key   text PRIMARY KEY,
+  value text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notification (
+  id      bigserial PRIMARY KEY,
+  at      timestamptz NOT NULL DEFAULT now(),
+  target  text NOT NULL,
+  message text NOT NULL,
+  run_id  bigint
+);
+-- 操作の記録は追記だけ。表の持ち主は変更できるので、本番では利用者を分ける
+CREATE TABLE IF NOT EXISTS audit_log (
+  id     bigserial PRIMARY KEY,
+  at     timestamptz NOT NULL DEFAULT now(),
+  actor  text NOT NULL,
+  action text NOT NULL,
+  target text,
+  detail text
+);
+CREATE OR REPLACE FUNCTION audit_log_append_only() RETURNS trigger LANGUAGE plpgsql AS
+  'BEGIN RAISE EXCEPTION ''audit_log is append only''; END';
+CREATE OR REPLACE TRIGGER audit_log_no_change BEFORE UPDATE OR DELETE OR TRUNCATE ON audit_log
+  FOR EACH STATEMENT EXECUTE FUNCTION audit_log_append_only();

@@ -1,0 +1,6 @@
+{"realm": "practice", "enabled": true, "sslRequired": "none",
+ "clients": [{"clientId": "practice-app", "enabled": true, "secret": "yata-local-only", "publicClient": false,
+              "standardFlowEnabled": true, "redirectUris": ["http://localhost:18081/callback"]}],
+ "users": [{"username": "yata-scan", "enabled": true, "email": "yata-scan@example.invalid", "emailVerified": true,
+            "firstName": "Yata", "lastName": "Scan",
+            "credentials": [{"type": "password", "value": "yata-local-only"}]}]}

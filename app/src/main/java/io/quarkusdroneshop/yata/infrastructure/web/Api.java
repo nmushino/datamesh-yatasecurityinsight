@@ -1,0 +1,510 @@
+package io.quarkusdroneshop.yata.infrastructure.web;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import io.quarkusdroneshop.yata.domain.access.Access;
+import io.quarkusdroneshop.yata.domain.report.Report;
+import io.quarkusdroneshop.yata.infrastructure.ai.Advisor;
+import io.quarkusdroneshop.yata.domain.verdict.Judge;
+import io.quarkusdroneshop.yata.domain.verdict.Kind;
+import io.quarkusdroneshop.yata.infrastructure.data.Db;
+import io.quarkusdroneshop.yata.infrastructure.run.Targets;
+import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import java.security.SecureRandom;
+import java.sql.Date;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+
+/** 対象、実行、結果、除外、定期実行。どの操作も、ここで利用者の権限を確かめる。 */
+@Path("/api")
+@Produces(MediaType.APPLICATION_JSON)
+@Consumes(MediaType.APPLICATION_JSON)
+public class Api {
+
+    public record Registration(String name, String site, String environment, Map<String, Object> config) {}
+
+    public record Assignment(String target, String engine, String fingerprint, String assignee) {}
+
+    public record Exclusion(String target, String engine, String fingerprint, String reason, String expires) {}
+
+    public record Name(String name) {}
+
+    public record Question(String fingerprint) {}
+
+    public record Schedule(String target, Integer weekday, String time) {}
+
+    private final Db db;
+    private final Caller caller;
+    private final Advisor advisor;
+
+    @ConfigProperty(name = "yata.mode")
+    String mode;
+
+    Api(Db db, Caller caller, Advisor advisor) {
+        this.advisor = advisor;
+        this.db = db;
+        this.caller = caller;
+    }
+
+    @GET
+    @Path("/me")
+    public Map<String, Object> me() {
+        Access a = caller.access();
+        return Map.of("name", a.user(), "admin", a.admin(), "operator", a.operator(), "sites", a.sites(), "mode",
+                mode, "stopped", db.stopped(), "loginOff", caller.loginOff());
+    }
+
+    @GET
+    @Path("/targets")
+    public List<Map<String, Object>> targets() {
+        Access a = caller.access();
+        return db.query("SELECT t.name, t.site, t.environment, t.status, t.requested_by, r.id AS run_id, r.outcome, "
+                + "r.evaluated_at, r.verdict->'severityCounts' AS counts, t.created_at, "
+                + "(SELECT count(*) FROM run WHERE run.target = t.name) AS run_count FROM target t LEFT JOIN LATERAL "
+                + "(SELECT * FROM run WHERE run.target = t.name ORDER BY id DESC LIMIT 1) r ON true ORDER BY t.name")
+                .stream().filter(t -> a.sees((String) t.get("site"))).toList();
+    }
+
+    /** 終わった診断。担当サイトの対象だけを、新しい順に返す。 */
+    @GET
+    @Path("/runs")
+    public List<Map<String, Object>> runs() {
+        Access a = caller.access();
+        return db.query("SELECT r.id, r.name, r.target, r.evaluated_at, r.outcome, r.verdict->'severityCounts' AS counts, "
+                + "t.site FROM run r JOIN target t ON t.name = r.target ORDER BY r.id DESC LIMIT 500")
+                .stream().filter(r -> a.sees((String) r.get("site"))).toList();
+    }
+
+    @POST
+    @Path("/targets")
+    public Map<String, Object> register(Registration r) {
+        Access a = caller.access();
+        String name = Targets.name(r.name());
+        if (r.site() == null || r.site().isBlank() || r.site().length() > 100) {
+            throw new BadRequestException("サイトの名前が必要です");
+        }
+        Caller.require(a.operates(r.site()));
+        if (!List.of("検証", "本番").contains(r.environment())) {
+            throw new BadRequestException("環境は「検証」か「本番」です");
+        }
+        JsonNode config = Db.tree(r.config());
+        Targets.validate(config);
+        if ((config.has("mcp") || config.has("postgres") || config.has("iceberg")) && !"検証".equals(r.environment())) {
+            throw new BadRequestException("MCP、Postgres、Iceberg の試験は、検証環境の対象だけで登録できます");
+        }
+        byte[] random = new byte[24];
+        new SecureRandom().nextBytes(random);
+        String token = "yata-owner-" + HexFormat.of().formatHex(random);
+        // 管理者の登録はそのまま有効。それ以外は承認を待つ
+        int added = db.update("INSERT INTO target (name, site, environment, status, config, ownership_token, "
+                + "requested_by, approved_by) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?) ON CONFLICT DO NOTHING",
+                name, r.site(), r.environment(), a.admin() ? "ACTIVE" : "PENDING", config, token, a.user(),
+                a.admin() ? a.user() : null);
+        if (added == 0) {
+            throw new BadRequestException("同じ名前の対象があります");
+        }
+        db.audit(a.user(), "対象の登録", name, a.admin() ? "自己承認" : "承認待ち");
+        return Map.of("name", name);
+    }
+
+    @GET
+    @Path("/targets/{name}")
+    public Map<String, Object> target(@PathParam("name") String name) {
+        Map<String, Object> row = new LinkedHashMap<>(caller.target(name));
+        if (!caller.access().operates((String) row.get("site"))) {
+            row.remove("ownership_token");
+            row.remove("config");
+        }
+        row.put("runs", db.query("SELECT id, name, target, evaluated_at, outcome, verdict->'severityCounts' AS counts FROM run "
+                + "WHERE target = ? ORDER BY id DESC LIMIT 30", name));
+        return row;
+    }
+
+    @POST
+    @Path("/targets/{name}/jobs")
+    public Map<String, Object> run(@PathParam("name") String name) {
+        Map<String, Object> target = caller.operated(name);
+        if (db.stopped()) {
+            throw new BadRequestException("緊急停止中です");
+        }
+        if (!target.get("status").equals("ACTIVE")) {
+            throw new BadRequestException("対象が承認されていません");
+        }
+        Map<String, Object> job = db.first("INSERT INTO job (target, requested_by, status) SELECT ?, ?, 'QUEUED' "
+                + "WHERE NOT EXISTS (SELECT 1 FROM job WHERE target = ? AND status IN ('QUEUED', 'RUNNING')) "
+                + "RETURNING id", name, caller.name(), name);
+        if (job == null) {
+            throw new BadRequestException("この対象は、実行を待っているか実行中です");
+        }
+        db.audit(caller.name(), "実行", name, null);
+        return job;
+    }
+
+    @GET
+    @Path("/jobs")
+    public List<Map<String, Object>> jobs() {
+        Access a = caller.access();
+        // expected は、同じ対象の直近5回の所要秒数の平均。完了予定の目安にする
+        return db.query("SELECT j.*, t.site, jsonb_exists(t.config, 'web') AS web, "
+                + "jsonb_exists(t.config, 'image') AS image, jsonb_exists(t.config, 'kafka') AS kafka, jsonb_exists(t.config, 'mcp') AS mcp, jsonb_exists(t.config, 'postgres') AS postgres, jsonb_exists(t.config, 'iceberg') AS iceberg, "
+                + "(SELECT round(extract(epoch FROM avg(d.finished_at - d.started_at))) FROM "
+                + "(SELECT finished_at, started_at FROM job WHERE target = j.target AND status = 'DONE' "
+                + "ORDER BY id DESC LIMIT 5) d) AS expected, "
+                + "CASE WHEN j.status = 'RUNNING' THEN j.log ELSE '' END AS log, "
+                // 進捗の図の土台にする、同じ対象の前回の画面の一覧
+                + "CASE WHEN j.status IN ('RUNNING', 'QUEUED') THEN (SELECT r.results->0->'coverage'->'screens' "
+                + "FROM run r WHERE r.target = j.target ORDER BY r.id DESC LIMIT 1) END AS previous FROM job j JOIN target t ON t.name = j.target "
+                + "ORDER BY j.id DESC LIMIT 100").stream().filter(j -> a.sees((String) j.get("site"))).toList();
+    }
+
+    /** 結果が残らなかった依頼 (失敗、中止) を一覧から消す。結果のある診断は消せない。操作の記録は残る。 */
+    @DELETE
+    @Path("/jobs/{id}")
+    public void deleteJob(@PathParam("id") long id) {
+        Map<String, Object> job = db.first("SELECT target, status, message FROM job WHERE id = ?", id);
+        if (job == null) {
+            throw new NotFoundException();
+        }
+        String target = (String) job.get("target");
+        caller.operated(target);
+        if (db.update("DELETE FROM job WHERE id = ? AND status IN ('FAILED', 'STOPPED') AND run_id IS NULL", id) == 0) {
+            throw new BadRequestException("削除できるのは、結果のない失敗と中止だけです");
+        }
+        db.audit(caller.name(), "失敗した診断の削除", target, (String) job.get("message"));
+    }
+
+    @GET
+    @Path("/runs/{id}")
+    public Map<String, Object> result(@PathParam("id") long id) {
+        Map<String, Object> run = runRow(id);
+        String target = (String) run.get("target");
+        List<Map<String, Object>> findings = new ArrayList<>();
+        JsonNode diff = Db.tree(run.get("diff"));
+        for (String state : List.of("added", "continuing", "unconfirmed", "resolved")) {
+            for (JsonNode item : diff.path(state)) {
+                String engine = item.path("engine").asText();
+                String fingerprint = item.path("finding").path("fingerprint").asText();
+                Map<String, Object> f = new LinkedHashMap<>();
+                f.put("diff", state);
+                f.put("engine", engine);
+                f.put("finding", Db.JSON.convertValue(item.path("finding"), Map.class));
+                f.put("record", db.first("SELECT status, assignee, due FROM finding WHERE target = ? AND mode = ? "
+                        + "AND engine = ? AND fingerprint = ?", target, run.get("mode"), engine, fingerprint));
+                f.put("exclusion", db.first("SELECT id, status, reason, expires, requested_by, approved_by, "
+                        + "self_approved FROM exclusion WHERE target = ? AND engine = ? AND fingerprint = ? "
+                        + "ORDER BY id DESC LIMIT 1", target, engine, fingerprint));
+                findings.add(f);
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>(run);
+        result.remove("diff");
+        result.remove("report");
+        result.put("findings", findings);
+        result.put("operates", caller.access().operates((String) caller.target(target).get("site")));
+        return result;
+    }
+
+    /** 手元のモデルによる評価。指摘を指定すれば1件、なければ結果の全体。答えは保存せず、合否にも使わない。 */
+    @POST
+    @Path("/runs/{id}/advice")
+    public Map<String, Object> advice(@PathParam("id") long id, Question question) {
+        Map<String, Object> run = runRow(id);
+        String target = (String) run.get("target");
+        Caller.require(caller.access().operates((String) caller.target(target).get("site")));
+        List<Map<String, Object>> findings = new ArrayList<>();
+        JsonNode diff = Db.tree(run.get("diff"));
+        for (String state : List.of("added", "continuing", "unconfirmed")) {
+            for (JsonNode item : diff.path(state)) {
+                JsonNode f = item.path("finding");
+                if (question.fingerprint() != null && !question.fingerprint().equals(f.path("fingerprint").asText())) {
+                    continue;
+                }
+                // 値が入らない項目だけを渡す
+                Map<String, Object> entry = new LinkedHashMap<>();
+                for (String key : List.of("checkId", "severity", "summary", "location")) {
+                    entry.put(key, f.path(key).asText());
+                }
+                for (String key : List.of("component", "cve", "rule")) {
+                    if (f.path("evidence").hasNonNull(key)) {
+                        entry.put(key, f.path("evidence").get(key).asText());
+                    }
+                }
+                findings.add(entry);
+            }
+        }
+        if (findings.isEmpty()) {
+            throw new BadRequestException("評価する指摘がありません");
+        }
+        // 重いものから。小さいモデルに入る件数にする
+        findings.sort(java.util.Comparator.comparing(f -> List.of("HIGH", "MEDIUM", "LOW").indexOf((String) f.get("severity"))));
+        try {
+            String text = advisor.advise(findings.subList(0, Math.min(30, findings.size())));
+            db.audit(caller.name(), "AI の評価", target, "run " + id);
+            return Map.of("text", text, "model", advisor.model().orElse(""), "count", Math.min(30, findings.size()),
+                    "total", findings.size());
+        } catch (IllegalStateException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+    }
+
+    @PUT
+    @Path("/runs/{id}/name")
+    public void name(@PathParam("id") long id, Name body) {
+        String target = (String) runRow(id).get("target");
+        Caller.require(caller.access().operates((String) caller.target(target).get("site")));
+        String name = body.name() == null ? "" : body.name().strip();
+        if (name.length() > 100) {
+            throw new BadRequestException("名前は100文字までです");
+        }
+        db.update("UPDATE run SET name = NULLIF(?, '') WHERE id = ?", name, id);
+        db.audit(caller.name(), "レポートの名前", target, "run " + id);
+    }
+
+    /** 診断が送った要求 (メソッドとパスだけ)。OpenAPI との照合に使う。 */
+    @GET
+    @Path("/runs/{id}/requests")
+    public List<Map<String, String>> requests(@PathParam("id") long id) {
+        runRow(id);
+        Map<String, Object> job = db.first("SELECT log FROM job WHERE run_id = ?", id);
+        return job == null ? List.of() : REQUEST.matcher((String) job.get("log")).results()
+                .map(m -> Map.of("method", m.group(1), "path", m.group(2))).distinct().toList();
+    }
+
+    private static final java.util.regex.Pattern REQUEST = java.util.regex.Pattern
+            .compile("(?m)^\\S+ (GET|POST|PUT|DELETE|PATCH) (/\\S*) → \\d{3}$");
+
+    @GET
+    @Path("/detection")
+    public Map<String, Object> detection() {
+        caller.access();
+        Map<String, Object> saved = db.first("SELECT value::jsonb AS saved FROM setting WHERE key = 'detection'");
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (saved != null && saved.get("saved") instanceof Map<?, ?> m) {
+            m.forEach((k, v) -> result.put(String.valueOf(k), v));
+        }
+        return result;
+    }
+
+    @PUT
+    @Path("/detection")
+    public void saveDetection(Map<String, Object> body) {
+        Access a = caller.access();
+        Caller.require(a.admin() || a.operator());
+        String value = Db.tree(Map.of("state", body.get("state"), "saved_by", caller.name())).toString();
+        if (value.length() > 20_000) {
+            throw new BadRequestException("入力が長すぎます");
+        }
+        db.update("INSERT INTO setting (key, value) VALUES ('detection', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", value);
+        db.audit(caller.name(), "検知の試験の保存", null, null);
+    }
+
+    private void shotReader(long id) {
+        String target = (String) runRow(id).get("target");
+        Caller.require(caller.access().operates((String) caller.target(target).get("site")));
+    }
+
+    @GET
+    @Path("/runs/{id}/screenshots")
+    public List<Map<String, Object>> screenshots(@PathParam("id") long id) {
+        shotReader(id);
+        return db.query("SELECT id, path FROM screenshot WHERE run_id = ? ORDER BY id", id);
+    }
+
+    @GET
+    @Path("/runs/{id}/screenshots/{shot}")
+    @Produces("image/png")
+    public byte[] screenshot(@PathParam("id") long id, @PathParam("shot") long shot) {
+        shotReader(id);
+        Map<String, Object> row = db.first("SELECT png FROM screenshot WHERE id = ? AND run_id = ?", shot, id);
+        if (row == null) {
+            throw new NotFoundException();
+        }
+        return (byte[]) row.get("png");
+    }
+
+    private Map<String, Object> runRow(long id) {
+        Map<String, Object> run = db.first("SELECT * FROM run WHERE id = ?", id);
+        if (run == null) {
+            throw new NotFoundException();
+        }
+        caller.target((String) run.get("target"));
+        return run;
+    }
+
+    @GET
+    @Path("/runs/{id}/report.html")
+    @Produces(MediaType.TEXT_HTML + ";charset=UTF-8")
+    public String report(@PathParam("id") long id) {
+        Map<String, Object> run = runRow(id);
+        return Report.decorate((String) run.get("report"), (String) run.get("name"));
+    }
+
+    @GET
+    @Path("/runs/{id}/report.json")
+    public Response json(@PathParam("id") long id) {
+        Map<String, Object> run = new LinkedHashMap<>(runRow(id));
+        run.remove("report");
+        return Response.ok(run).header("Content-Disposition", "attachment; filename=yata-run-" + id + ".json")
+                .build();
+    }
+
+    @PUT
+    @Path("/findings")
+    public void assign(Assignment a) {
+        caller.operated(a.target());
+        if (a.assignee() != null && a.assignee().length() > 100) {
+            throw new BadRequestException("担当者の名前が長すぎます");
+        }
+        db.update("UPDATE finding SET assignee = ? WHERE target = ? AND engine = ? AND fingerprint = ?",
+                a.assignee(), a.target(), a.engine(), a.fingerprint());
+        db.audit(caller.name(), "担当の記録", a.target(), a.fingerprint() + " → " + a.assignee());
+    }
+
+    @POST
+    @Path("/exclusions")
+    public void exclude(Exclusion e) {
+        caller.operated(e.target());
+        // 部品の除外は RHACS の例外を正とする
+        if ("rhacs".equals(e.engine())) {
+            throw new BadRequestException("この部品の除外は、RHACS で申請します");
+        }
+        LocalDate expires = LocalDate.parse(e.expires());
+        if (e.reason() == null || e.reason().isBlank() || e.reason().length() > 1000
+                || expires.isBefore(LocalDate.now()) || expires.isAfter(LocalDate.now().plusYears(1))) {
+            throw new BadRequestException("理由と、今日から1年以内の期限が必要です");
+        }
+        if (db.first("SELECT 1 AS x FROM finding WHERE target = ? AND engine = ? AND fingerprint = ?", e.target(),
+                e.engine(), e.fingerprint()) == null) {
+            throw new NotFoundException();
+        }
+        db.update("INSERT INTO exclusion (target, engine, fingerprint, reason, expires, status, requested_by) "
+                + "VALUES (?, ?, ?, ?, ?, 'PENDING', ?)", e.target(), e.engine(), e.fingerprint(), e.reason(),
+                Date.valueOf(expires), caller.name());
+        db.audit(caller.name(), "除外の申請", e.target(), e.engine() + "/" + e.fingerprint());
+    }
+
+    @GET
+    @Path("/components")
+    public List<Map<String, Object>> components() {
+        Access a = caller.access();
+        return db.query("SELECT f.target, t.site, f.engine, f.detail->>'severity' AS severity, "
+                + "f.detail->'evidence'->>'component' AS component, f.detail->'evidence'->>'cve' AS cve, f.due, "
+                + "f.detail->'evidence'->>'installed' AS installed, f.detail->'evidence'->>'fixed' AS fixed, "
+                + "f.last_run FROM finding f JOIN target t ON t.name = f.target WHERE f.status = 'OPEN' AND "
+                + "f.engine IN ('trivy', 'rhacs') ORDER BY severity, component, cve LIMIT 2000")
+                .stream().filter(c -> a.sees((String) c.get("site"))).toList();
+    }
+
+    /** 影響シミュレーションの入力値。全体で1つを保存し、ログインした人が読める。 */
+    @GET
+    @Path("/loss")
+    public Map<String, Object> loss() {
+        caller.access();
+        Map<String, Object> saved = db.first("SELECT value::jsonb AS saved FROM setting WHERE key = 'loss'");
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (saved != null && saved.get("saved") instanceof Map<?, ?> m) {
+            m.forEach((k, v) -> result.put(String.valueOf(k), v));
+        }
+        return result;
+    }
+
+    @PUT
+    @Path("/loss")
+    public void saveLoss(Map<String, Object> body) {
+        Access a = caller.access();
+        Caller.require(a.admin() || a.operator());
+        String value = Db.tree(Map.of("state", body.get("state"), "saved_by", caller.name())).toString();
+        if (value.length() > 20_000) {
+            throw new BadRequestException("入力が長すぎます");
+        }
+        db.update("INSERT INTO setting (key, value) VALUES ('loss', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", value);
+        db.audit(caller.name(), "影響シミュレーションの保存", null, null);
+    }
+
+    @DELETE
+    @Path("/loss")
+    public void resetLoss() {
+        Access a = caller.access();
+        Caller.require(a.admin() || a.operator());
+        db.update("DELETE FROM setting WHERE key = 'loss'");
+        db.audit(caller.name(), "影響シミュレーションを初期値に戻す", null, null);
+    }
+
+    @GET
+    @Path("/rules")
+    public Map<String, Object> rules() {
+        caller.access();
+        Map<String, Object> rules = new LinkedHashMap<>();
+        rules.put("version", Judge.POLICY_VERSION);
+        rules.put("conditions", List.of("「高」の指摘がない (承認された除外を除く)", "調べた画面が 90% 以上",
+                "イメージの署名を確かめられる", "必要な確認がすべて実行できている (できなければ「判定できない」)",
+                "脆弱性情報の日付: Trivy と RHACS は3日以内、ZAP のルールは14日以内", "結果が7日以内のもの",
+                "手元モードの結果は「参考」"));
+        Map<String, Object> checks = new LinkedHashMap<>();
+        for (Kind kind : Kind.values()) {
+            checks.put(kind.name(), kind.requiredChecks());
+        }
+        rules.put("checks", checks);
+        return rules;
+    }
+
+    @GET
+    @Path("/schedules")
+    public List<Map<String, Object>> schedules() {
+        Access a = caller.access();
+        return db.query("SELECT s.*, t.site FROM schedule s JOIN target t ON t.name = s.target ORDER BY s.id")
+                .stream().filter(s -> a.sees((String) s.get("site"))).toList();
+    }
+
+    @POST
+    @Path("/schedules")
+    public void schedule(Schedule s) {
+        caller.operated(s.target());
+        LocalTime time = LocalTime.parse(s.time());
+        if (s.weekday() != null) {
+            DayOfWeek.of(s.weekday());
+        }
+        // 予定の時刻を過ぎた日に登録しても、その回は実行も見送りの通知もしない
+        LocalDate last = time.isBefore(LocalTime.now()) ? LocalDate.now() : LocalDate.now().minusDays(1);
+        db.update("INSERT INTO schedule (target, weekday, time, last_date, created_by) VALUES (?, ?, ?, ?, ?)",
+                s.target(), s.weekday(), time.toString(), Date.valueOf(last), caller.name());
+        db.audit(caller.name(), "定期実行の登録", s.target(), time.toString());
+    }
+
+    @DELETE
+    @Path("/schedules/{id}")
+    public void unschedule(@PathParam("id") long id) {
+        Map<String, Object> row = db.first("SELECT target FROM schedule WHERE id = ?", id);
+        if (row == null) {
+            throw new NotFoundException();
+        }
+        caller.operated((String) row.get("target"));
+        db.update("DELETE FROM schedule WHERE id = ?", id);
+        db.audit(caller.name(), "定期実行の削除", (String) row.get("target"), null);
+    }
+
+    @GET
+    @Path("/notifications")
+    public List<Map<String, Object>> notifications() {
+        Access a = caller.access();
+        return db.query("SELECT n.*, t.site FROM notification n JOIN target t ON t.name = n.target ORDER BY n.id DESC "
+                + "LIMIT 50").stream().filter(n -> a.sees((String) n.get("site"))).toList();
+    }
+}

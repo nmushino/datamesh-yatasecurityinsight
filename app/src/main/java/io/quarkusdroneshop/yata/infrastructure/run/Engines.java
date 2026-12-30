@@ -1,0 +1,145 @@
+package io.quarkusdroneshop.yata.infrastructure.run;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import io.quarkusdroneshop.yata.domain.coverage.Screens;
+import io.quarkusdroneshop.yata.infrastructure.data.Db;
+import io.quarkusdroneshop.yata.infrastructure.engine.ApiProbe;
+import io.quarkusdroneshop.yata.infrastructure.engine.ApiScan;
+import io.quarkusdroneshop.yata.infrastructure.engine.Cosign;
+import io.quarkusdroneshop.yata.infrastructure.engine.IcebergScan;
+import io.quarkusdroneshop.yata.infrastructure.engine.KafkaProbe;
+import io.quarkusdroneshop.yata.infrastructure.engine.McpScan;
+import io.quarkusdroneshop.yata.infrastructure.engine.PostgresScan;
+import io.quarkusdroneshop.yata.infrastructure.engine.Trivy;
+import io.quarkusdroneshop.yata.infrastructure.engine.Zap;
+import io.quarkusdroneshop.yata.model.EngineResult;
+import jakarta.enterprise.context.ApplicationScoped;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+
+/** 登録した対象の設定に従って、エンジンを順番に動かす。 */
+@ApplicationScoped
+public class Engines {
+
+    @ConfigProperty(name = "yata.mode")
+    String mode;
+    @ConfigProperty(name = "yata.trivy.command")
+    String trivy;
+    @ConfigProperty(name = "yata.trivy.offline")
+    boolean offline;
+    @ConfigProperty(name = "yata.cosign.command")
+    String cosign;
+    @ConfigProperty(name = "yata.cosign.transparency-log")
+    boolean transparencyLog;
+    @ConfigProperty(name = "yata.zap.runner")
+    String runner;
+    @ConfigProperty(name = "yata.zap.image")
+    String zapImage;
+    @ConfigProperty(name = "yata.zap.network")
+    Optional<String> network;
+    @ConfigProperty(name = "yata.zap.addons-dir")
+    Optional<String> addonsDir;
+    @ConfigProperty(name = "yata.zap.versions-url")
+    Optional<String> versionsUrl;
+    @ConfigProperty(name = "yata.zap.release-url")
+    Optional<String> releaseUrl;
+    @ConfigProperty(name = "yata.files-dir")
+    String filesDir;
+    @ConfigProperty(name = "yata.kafka.classpath")
+    String kafkaClasspath;
+
+    /**
+     * @param config 対象の設定。web、image、kafka のうち、あるものを実行する
+     * @param token  対象に置く所有確認の値
+     * @param stage  いま何をしているかの通知先
+     */
+    public List<EngineResult> run(String target, JsonNode config, String token, String approvedBy,
+                                  Consumer<String> stage, BiConsumer<String, byte[]> shots) throws IOException {
+        List<EngineResult> results = new ArrayList<>();
+        JsonNode web = config.get("web");
+        if (web != null) {
+            results.add(new Zap(runner, zapImage, network.orElse(null), mode, System::getenv)
+                    .addons(new io.quarkusdroneshop.yata.infrastructure.engine.ZapAddons(addonsDir.orElse(""),
+                            versionsUrl.orElse(""), releaseUrl.orElse("")))
+                    .scan(target, web(web, token, approvedBy), stage,
+                            web.path("screenshots").asBoolean() ? shots : null));
+        }
+        JsonNode api = config.get("api");
+        if (api != null && web != null) {
+            stage.accept("API の試験");
+            try {
+                results.add(ApiScan.run(web.path("baseUrl").asText(), token,
+                        Db.JSON.convertValue(api, ApiProbe.Plan.class), System::getenv, mode));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("API の試験を中断しました");
+            }
+        }
+        JsonNode mcp = config.get("mcp");
+        if (mcp != null) {
+            stage.accept("MCP の試験");
+            try {
+                results.add(McpScan.run(Db.JSON.convertValue(mcp, McpScan.Config.class), token, System::getenv, mode));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("MCP の試験を中断しました");
+            }
+        }
+        JsonNode postgres = config.get("postgres");
+        if (postgres != null) {
+            stage.accept("Postgres の試験");
+            results.add(PostgresScan.run(Db.JSON.convertValue(postgres, PostgresScan.Config.class), token,
+                    System::getenv, mode));
+        }
+        JsonNode iceberg = config.get("iceberg");
+        if (iceberg != null) {
+            stage.accept("Iceberg の試験");
+            try {
+                results.add(IcebergScan.run(Db.JSON.convertValue(iceberg, IcebergScan.Config.class), token,
+                        System::getenv, mode));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Iceberg の試験を中断しました");
+            }
+        }
+        JsonNode image = config.get("image");
+        if (image != null) {
+            stage.accept("部品の検査");
+            String ref = image.path("ref").asText();
+            results.add(Trivy.scan(trivy, offline, target, ref, null, mode));
+            if (image.hasNonNull("publicKey")) {
+                stage.accept("署名の確認");
+                results.add(Cosign.verify(cosign, target, ref, file(image.path("publicKey").asText()),
+                        transparencyLog, mode));
+            }
+        }
+        JsonNode kafka = config.get("kafka");
+        if (kafka != null) {
+            stage.accept("Kafka の試験");
+            results.add(KafkaProbe.run(kafkaClasspath, file(kafka.path("configFile").asText())));
+        }
+        return results;
+    }
+
+    /** 管理者がサーバーに置いたファイルだけを読む。 */
+    private Path file(String name) {
+        return Path.of(filesDir).resolve(Targets.fileName(name)).toAbsolutePath();
+    }
+
+    private static Zap.Config web(JsonNode web, String token, String approvedBy) {
+        Zap.Login login = web.hasNonNull("login") ? Db.JSON.convertValue(web.get("login"), Zap.Login.class) : null;
+        List<String> screens = new ArrayList<>();
+        web.path("screens").forEach(s -> screens.add(s.asText()));
+        List<Screens.Exclusion> excludes = new ArrayList<>();
+        web.path("excludes").forEach(e -> excludes.add(new Screens.Exclusion(e.path("pattern").asText(),
+                e.path("reason").asText(), approvedBy)));
+        return new Zap.Config(web.path("baseUrl").asText(), token, login, web.path("startPath").asText("/"), screens,
+                excludes, web.path("maxMinutes").asInt(5));
+    }
+}

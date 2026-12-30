@@ -1,0 +1,773 @@
+'use strict';
+// 値はすべて文字として入れる。HTML として組み立てない
+function h(tag, attrs, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...children.flat().filter(c => c != null && c !== false));
+  return e;
+}
+
+const view = document.getElementById('view');
+const message = document.getElementById('message');
+const SEVERITY = { HIGH: '高', MEDIUM: '中', LOW: '低' };
+const OUTCOME = { PASS: '合格', FAIL: '不合格', UNDETERMINED: '判定できない',
+  REFERENCE_OK: '参考 (問題なし)', REFERENCE_PROBLEM: '参考 (問題あり)' };
+const DIFF = { added: '新規', continuing: '継続', unconfirmed: '未確認', resolved: '解消' };
+const STATUS = { QUEUED: '待っています', RUNNING: '実行中', DONE: '完了', FAILED: '失敗', STOPPED: '中止',
+  PENDING: '承認待ち', ACTIVE: '有効', REJECTED: '却下', APPROVED: '承認', OPEN: '未対応', RESOLVED: '解消' };
+const WEEK = ['', '月', '火', '水', '木', '金', '土', '日'];
+let me, timer;
+
+async function api(path, method = 'GET', body) {
+  let response;
+  try {
+    response = await fetch('/api' + path, { method,
+      headers: { 'X-Yata': '1', 'Content-Type': 'application/json', 'X-Requested-With': 'JavaScript' },
+      body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch (e) {
+    throw new Error('サーバーに接続できません。再起動中の可能性があります。少し待ってから、もう一度操作してください。');
+  }
+  if (response.status === 499 || response.status === 401) { location.reload(); throw new Error('ログインし直します'); }
+  const text = await response.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!response.ok) throw new Error(data && data.message || '失敗しました (' + response.status + ')');
+  return data;
+}
+
+function say(text) { message.textContent = text || ''; message.hidden = !text; translate(message); }
+// 操作は、失敗の理由を画面に出し、成功したら描き直す
+function act(fn, done) {
+  return async event => {
+    if (event) event.preventDefault();
+    say('');
+    try { await fn(event); if (done !== false) await render(); } catch (e) { say(e.message); }
+  };
+}
+const button = (label, fn, cls) => h('button', { type: 'button', class: cls, onclick: act(fn) }, label);
+// 線画のアイコン (CSP のため、文字列を innerHTML に入れない)
+function icon(d) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', d);
+  svg.append(path);
+  return svg;
+}
+const duration = s => s < 60 ? `${Math.round(s)}秒` : `${Math.floor(s / 60)}分${Math.round(s % 60)}秒`;
+const time = t => t ? new Date(t).toLocaleString('ja-JP') : '-';
+const badge = s => h('span', { class: 's ' + s }, SEVERITY[s] || s);
+const link = (href, text) => h('a', { href }, text);
+const toneOf = o => ['FAIL', 'REFERENCE_PROBLEM'].includes(o) ? 'bad' : ['PASS', 'REFERENCE_OK'].includes(o) ? 'good' : 'unknown';
+// 判定の表示。色とアイコンで良し悪しを示し、手元モードの結果は「参考」の札を添える
+const verdictBadge = o => {
+  const tone = toneOf(o), reference = o.startsWith('REFERENCE_');
+  const mark = { bad: 'M12 4 2.5 20h19L12 4ZM12 10v4M12 17v.5', good: 'M5 12.5 10 17l9-10', unknown: 'M9 9a3 3 0 1 1 4 2.8c-.7.3-1 .8-1 1.7M12 17v.5' }[tone];
+  return h('span', { class: 'badge ' + tone }, icon(mark),
+    h('span', {}, reference ? (tone === 'bad' ? '問題あり' : '問題なし') : OUTCOME[o]),
+    reference && h('small', {}, '参考'));
+};
+const counts = c => c ? h('span', { class: 'tally' }, h(c.HIGH ? 'strong' : 'span', { class: c.HIGH ? 'high' : null }, `高 ${c.HIGH}`), ' / ',
+  h(c.MEDIUM ? 'strong' : 'span', { class: c.MEDIUM ? 'medium' : null }, `中 ${c.MEDIUM}`), ' / ', h('span', {}, `低 ${c.LOW}`)) : '-';
+
+function table(heads, rows, empty = 'ありません') {
+  if (!rows.length) return h('p', { class: 'muted' }, empty);
+  return h('div', { class: 'scroll' }, h('table', {},
+    h('thead', {}, h('tr', {}, heads.map(x => h('th', { scope: 'col' }, x)))),
+    h('tbody', {}, rows.map(r => h('tr', {}, r.map(c => h('td', {}, c)))))));
+}
+const SCREEN = 'M3 4h18v13H3zM3 8h18M9 21h6M12 17v4';
+// 画面遷移の図。左から右へ、たどった順に並べる
+function screenMap(byPath, roots, children, stateOf = path => byPath.get(path).examined ? 'seen' : 'missed') {
+  const W = 190, H = 40, GX = 80, GY = 14;
+  const at = new Map();
+  let row = 0, depth = 0;
+  const place = (path, level) => {
+    depth = Math.max(depth, level);
+    const next = children.get(path) || [];
+    next.forEach(n => place(n, level + 1));
+    const y = next.length ? (at.get(next[0]).y + at.get(next[next.length - 1]).y) / 2 : row++ * (H + GY);
+    at.set(path, { x: level * (W + GX), y });
+  };
+  roots.forEach(r => place(r, roots.some(isLogin) && !isLogin(r) ? 1 : 0));
+  const svg = (tag, attrs, ...inner) => {
+    const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    e.append(...inner);
+    return e;
+  };
+  // 画面は毎秒描き直すので、動きの位相を時刻に合わせて、途切れないようにする
+  const moving = (e, shift = 0) => { e.style.animationDelay = `-${(Date.now() + shift) % 2000}ms`; return e; };
+  const width = depth * (W + GX) + W + 2, height = row * (H + GY) - GY + 2;
+  const lines = [...children].flatMap(([from, next]) => next.map(to => {
+    const a = at.get(from), b = at.get(to), x = a.x + W + GX / 2;
+    return svg('path', { class: 'edge', d: `M${a.x + W} ${a.y + H / 2} H${x} V${b.y + H / 2} H${b.x - 7}` });
+  }));
+  const heads = [...children.values()].flat().map(to => {
+    const b = at.get(to);
+    return svg('path', { class: 'arrow', d: `M${b.x - 8} ${b.y + H / 2 - 5} L${b.x} ${b.y + H / 2} L${b.x - 8} ${b.y + H / 2 + 5} Z` });
+  });
+  // 調べている画面へ向かう線には、流れる点線を重ねる
+  const flows = [...children].flatMap(([from, next]) => next.filter(to => stateOf(to) === 'now').map(to => {
+    const a = at.get(from), b = at.get(to), x = a.x + W + GX / 2;
+    return moving(svg('path', { class: 'flow', d: `M${a.x + W} ${a.y + H / 2} H${x} V${b.y + H / 2} H${b.x - 7}` }));
+  }));
+  const stop = (offset, color) => svg('stop', { offset, 'stop-color': color });
+  const defs = svg('defs', {},
+    svg('linearGradient', { id: 'nowfill', x1: 0, y1: 0, x2: 1, y2: 1 }, stop(0, '#ff9f2e'), stop(1, '#e0560b')),
+    svg('linearGradient', { id: 'shine' }, stop(0, 'rgba(255,255,255,0)'), stop(.5, 'rgba(255,255,255,.55)'), stop(1, 'rgba(255,255,255,0)')));
+  const nodes = [...at].map(([path, p], i) => {
+    const state = stateOf(path), now = state === 'now';
+    const box = cls => ({ class: cls, x: p.x, y: p.y, width: W, height: H, rx: 8 });
+    return svg('g', { class: state }, svg('title', {}, path),
+      ...(now ? [moving(svg('rect', box('ripple'))), moving(svg('rect', box('ripple')), 1000),
+        svg('clipPath', { id: 'clip' + i }, svg('rect', box('')))] : []),
+      svg('rect', box('box')),
+      ...(now ? [svg('g', { 'clip-path': `url(#clip${i})` },
+        moving(svg('rect', { class: 'shine', x: p.x - 70, y: p.y, width: 70, height: H })))] : []),
+      svg('path', { class: 'glyph', d: SCREEN, transform: `translate(${p.x + 10} ${p.y + 9}) scale(.9)` }),
+      svg('text', { x: p.x + 40, y: p.y + H / 2 + 5 }, path.length > 20 ? path.slice(0, 19) + '…' : path));
+  });
+  return h('div', { class: 'screenmap' }, svg('svg', { width: width + 18, height: height + 18, viewBox: `-10 -10 ${width + 18} ${height + 18}`, role: 'img', 'aria-label': '画面遷移の図' }, defs, ...lines, ...flows, ...heads, ...nodes));
+}
+
+// 画面の並び。ログインを先頭に、次にトップ、あとはパスの順
+const isLogin = path => /\/log-?in$/i.test(path);
+const screenRank = path => isLogin(path) ? 0 : path === '/' ? 1 : 2;
+const byScreen = (a, b) => screenRank(a) - screenRank(b) || a.localeCompare(b);
+
+function screenTree(screens) {
+  const byPath = new Map(screens.map(s => [s.path, s]));
+  // ログインすると先頭に移るので、図ではログインを一番左にする
+  const login = [...byPath.keys()].find(isLogin);
+  if (login && byPath.has('/')) byPath.set(login, { ...byPath.get(login), next: ['/', ...byPath.get(login).next] });
+  const placed = new Set(), children = new Map(), roots = [];
+  for (const start of [...byPath.keys()].sort(byScreen)) {
+    if (placed.has(start)) continue;
+    placed.add(start);
+    roots.push(start);
+    const queue = [start];
+    while (queue.length) {
+      const from = queue.shift();
+      for (const to of byPath.get(from).next) {
+        if (!byPath.has(to) || placed.has(to)) continue;
+        placed.add(to);
+        children.set(from, [...children.get(from) || [], to]);
+        queue.push(to);
+      }
+    }
+  }
+  return { byPath, roots, children };
+}
+
+// 実行中の画面の図と一覧。前回の一覧を土台に、記録に出た画面へ順に印を付ける
+function liveScreens(job, lines) {
+  const normalize = p => p.replace(/\?.*?(?=#|$)/, '').replace(/\/\d+(?=\/|#|$)/g, '/{id}');
+  const touched = lines.map(l => / (?:画面を開きました|GET|POST) (\/\S*)/.exec(l)).filter(Boolean).map(m => normalize(m[1]));
+  const previous = typeof job.previous === 'string' ? JSON.parse(job.previous) : job.previous;
+  const known = previous && previous.length ? previous : [];
+  const paths = new Set(known.map(s => s.path));
+  const added = [...new Set(touched)].filter(p => !paths.has(p) && !/\.(js|css|png|jpe?g|gif|svg|ico|woff2?|map|json|xml|txt)$/i.test(p));
+  const screens = [...known, ...added.map(path => ({ path, next: [] }))].sort((a, b) => byScreen(a.path, b.path));
+  if (!screens.length) return null;
+  const listed = new Set(screens.map(s => s.path));
+  const current = [...touched].reverse().find(p => listed.has(p));
+  const done = new Set(touched);
+  const state = path => path === current ? 'now' : done.has(path) ? 'seen' : 'waiting';
+  const { byPath, roots, children } = screenTree(screens);
+  const label = { now: '調べています', seen: '確認済み', waiting: 'これから' };
+  return h('div', {}, h('h3', {}, `画面 (${screens.filter(s => done.has(s.path)).length} / ${screens.length})`),
+    h('p', { class: 'muted' }, known.length ? '前回の診断の画面をもとにしています。' : '初めての診断のため、見つかった画面から順に並べます。'),
+    h('div', { class: 'legend' }, ['now', 'seen', 'waiting'].map(k => h('span', { class: 'key ' + k }, label[k]))),
+    screenMap(byPath, roots, children, state),
+    h('ul', { class: 'livelist' }, screens.map(s => {
+      const item = h('li', { class: state(s.path) },
+        h('span', { class: 'screenname' }, icon(SCREEN), s.path), h('em', {}, label[state(s.path)]));
+      item.style.setProperty('--phase', `-${Date.now() % 2000}ms`);
+      return item;
+    })));
+}
+
+// 画面の一覧と評価表、画面遷移
+function screenCards(r) {
+  const screens = r.results.flatMap(x => x.coverage && x.coverage.screens || []).sort((a, b) => byScreen(a.path, b.path));
+  if (!screens.length) return [];
+  const columns = [['WEB-HEADERS', 'ヘッダー'], ['WEB-CLICKJACKING', '枠'], ['WEB-COOKIE', 'Cookie'], ['WEB-PII', '個人情報'],
+    ['WEB-SERVER-VERSION', '版'], ['WEB-ERROR-DISPLAY', 'エラー'], ['WEB-JS-LIB', 'JS部品'], ['WEB-OTHER', 'その他']];
+  const verdict = r.verdict;
+  const open = r.findings.filter(f => f.diff !== 'resolved').map(f => f.finding);
+  const cell = (screen, check) => {
+    const found = ['HIGH', 'MEDIUM', 'LOW'].find(s => open.some(f => f.checkId === check && f.severity === s && f.location === 'web://' + screen.path));
+    if (found) return h('span', { class: 's ' + found }, SEVERITY[found]);
+    const ran = screen.examined && verdict.checks.some(c => c.id === check && ['PASSED', 'FAILED'].includes(c.status));
+    return h('span', { class: 's ' + (ran ? 'OK' : 'NONE'), title: ran ? '指摘なし' : '調べていません' }, ran ? '○' : '−');
+  };
+  const { byPath, roots, children } = screenTree(screens);
+  return [
+    card('画面の一覧と評価表', h('p', { class: 'muted' }, '高・中・低は、その画面の指摘の最も高い重要度。○ は指摘なし、− は調べていません。'),
+      h('div', { class: 'matrix' }, table(['画面', ...columns.map(c => c[1])], screens.map(s => [h('span', { class: 'screenname' }, icon(SCREEN), s.path), ...columns.map(c => cell(s, c[0]))])))),
+    card('画面遷移', h('p', { class: 'muted' }, '画面の中のリンクから作った図です。各画面は1回だけ描きます。ボタンやフォームでの移動は含みません。'),
+      h('div', { class: 'legend' }, h('span', { class: 'key seen' }, '調べた画面'), h('span', { class: 'key missed' }, '調べられなかった画面')),
+      screenMap(byPath, roots, children))];
+}
+// 診断レポートの一覧と、対象ごとの「これまでの結果」で同じ表を使う
+function reportTable(runs, jobs, withTarget = true) {
+  const target = name => withTarget ? [link('#target/' + name, name)] : [];
+  // 結果が残らなかった依頼 (失敗、中止) も、理由と一緒に並べる
+  const rows = runs.map(r => ({ at: r.evaluated_at, cells: [link('#runs/' + r.id, time(r.evaluated_at)),
+    r.name ? link('#runs/' + r.id, r.name) : '-', ...target(r.target), verdictBadge(r.outcome), counts(r.counts), ''] }))
+    .concat(jobs.filter(j => !j.run_id && j.status !== 'RUNNING' && j.status !== 'QUEUED').map(j => {
+      const at = j.finished_at || j.started_at;
+      // 削除は担当者と管理者だけ (サーバーでも確かめる)
+      const remove = (me.admin || me.operator) && button('削除', async () => {
+        if (confirm(translated('この行を削除します。元に戻せません。'))) await api('/jobs/' + j.id, 'DELETE');
+      }, 'danger');
+      return { at, cells: [time(at), '-', ...target(j.target), STATUS[j.status], '-',
+        h('span', { class: 'failed-row' }, h('span', {}, j.message || ''), remove)] };
+    }))
+    .sort((x, y) => new Date(y.at || 0) - new Date(x.at || 0));
+  return table(['日時', '名前', ...(withTarget ? ['対象'] : []), '判定', '指摘', '内容'], rows.map(r => r.cells), '結果がまだありません');
+}
+// 画面キャプチャ (撮る設定の対象だけ。担当者と管理者が見られる)
+async function shotCard(r) {
+  if (!r.operates) return null;
+  const shots = await api(`/runs/${r.id}/screenshots`);
+  if (!shots.length) return null;
+  const url = s => `/api/runs/${r.id}/screenshots/${s.id}`;
+  return card('画面キャプチャ', h('p', { class: 'muted' }, '画面の値がそのまま写っています。外に渡さないでください。印刷用レポートには入りません。'),
+    h('div', { class: 'shots' }, shots.map(s => h('figure', {},
+      h('a', { href: url(s), target: '_blank', rel: 'noopener' }, h('img', { src: url(s), alt: s.path, loading: 'lazy' })),
+      h('figcaption', {}, h('span', { class: 'screenname' }, icon(SCREEN), s.path))))));
+}
+const card = (title, ...children) => h('section', {}, title && h('h2', {}, title), ...children);
+const title = (text, ...right) => h('div', { class: 'head' }, h('h1', {}, text), h('div', { class: 'actions' }, right));
+const field = (label, name, attrs = {}) => h('label', {}, label, h('input', { name, ...attrs }));
+const choose = (label, name, options) => h('label', {}, label,
+  h('select', { name }, options.map(([v, t]) => h('option', { value: v }, t))));
+function form(children, submit, fn) {
+  return h('form', { onsubmit: act(e => fn(Object.fromEntries(new FormData(e.target)))) },
+    h('div', { class: 'grid' }, children), h('div', { class: 'actions' },
+      h('button', { type: 'submit', class: 'primary' }, submit)));
+}
+
+// 手元のモデルの評価。答えは文字としてだけ表示する
+// AI の回答を項目ごとに分けて出す。「理由:」は行を分ける
+function answer(text) {
+  const line = s => {
+    const [main, reason] = s.split(/\s*理由\s*[:：]\s*/);
+    return reason ? [main, h('span', { class: 'reason' }, h('b', {}, translated('理由')), reason)] : [s];
+  };
+  return h('div', { class: 'advice' }, Logic.advice(text).map((s, i) => h('section', {},
+    s.title && h('h3', {}, h('span', { class: 'no', 'aria-hidden': 'true' }, String(i + 1)), translated(s.title)),
+    s.blocks.map(b => b.list ? h('ul', {}, b.items.map(x => h('li', {}, line(x)))) : h('p', {}, line(b.items[0]))))));
+}
+
+function advice(runId, fingerprint) {
+  const out = h('div', { 'aria-live': 'polite' });
+  const run = h('button', { type: 'button', class: 'primary', onclick: async () => {
+    run.disabled = true;
+    // 答えが返るまで、動きと経過した時間を出す
+    const elapsed = h('span', { class: 'muted' }, '経過 0 秒');
+    const started = Date.now();
+    const ticking = setInterval(() => {
+      elapsed.textContent = `経過 ${Math.floor((Date.now() - started) / 1000)} 秒`;
+      translate(elapsed);
+    }, 1000);
+    out.replaceChildren(h('div', { class: 'thinking' },
+      h('div', { class: 'thinking-head' }, h('span', { class: 'orb', 'aria-hidden': 'true' }),
+        h('p', {}, '評価を作っています。数分かかることがあります。'), elapsed),
+      h('div', { class: 'skeleton', 'aria-hidden': 'true' }, h('i', {}), h('i', {}), h('i', {}), h('i', {}))));
+    translate(out);
+    try {
+      const a = await api(`/runs/${runId}/advice`, 'POST', { fingerprint: fingerprint || null });
+      out.replaceChildren(answer(a.text),
+        h('p', { class: 'muted' }, `モデル ${a.model}、指摘 ${a.count} / ${a.total} 件を見ています。`));
+    } catch (e) {
+      out.replaceChildren(h('p', { class: 'warn' }, e.message));
+      translate(out);
+    } finally {
+      clearInterval(ticking);
+    }
+    run.disabled = false;
+  } }, 'AI で評価する');
+  return card('AI の評価 (参考)', h('p', { class: 'muted' },
+    '手元のモデルが指摘の種類と場所を読んで作ります。間違うことがあります。合否には使いません。'), h('div', { class: 'actions' }, run), out);
+}
+
+const pages = {
+  async targets() {
+    const targets = await api('/targets');
+    const actions = t => h('div', { class: 'ops' },
+      (me.admin || me.operator) && t.status === 'ACTIVE' && h('button', { type: 'button', class: 'primary pill', onclick: act(async () => {
+        await api(`/targets/${t.name}/jobs`, 'POST');
+        location.hash = '#progress';
+      }, false) }, icon('M8 5v14l11-7z'), '診断する'),
+      me.admin && h('button', { type: 'button', class: 'danger pill', onclick: act(async () => {
+        if (!confirm(translated(`対象 ${t.name} を削除します。診断の結果と予定も消え、元に戻せません。`))) return;
+        await api('/admin/targets/' + encodeURIComponent(t.name), 'DELETE');
+        await render();
+      }, false) }, icon('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5'), '削除'));
+    return [title('診断対象サイト', (me.admin || me.operator) && h('a', { class: 'button primary', href: '#register' }, 'サイト登録')),
+      h('section', { class: 'list' }, h('h2', {}, '登録済みの対象', h('span', { class: 'count' }, `${targets.length}件`)),
+        table(['対象', 'サイト', '環境', '診断', '登録日時', '操作'], targets.map(t => [
+          h('b', {}, link('#target/' + t.name, t.name)), t.site,
+          t.status === 'ACTIVE' ? t.environment : `${t.environment} (${STATUS[t.status]})`,
+          h('a', { class: 'chip', href: '#target/' + t.name }, `${t.run_count}件 一覧`),
+          time(t.created_at), actions(t)]),
+          '対象がありません。担当サイトがない場合は、管理者に依頼してください'))];
+  },
+
+  async register() {
+    const lines = v => (v || '').split('\n').map(s => s.trim()).filter(Boolean);
+    return [title('サイト登録'), card(null, form([
+      field('対象の名前 (英小文字、数字、-)', 'name', { required: true }), field('担当するサイト', 'site', { required: true }),
+      choose('環境', 'environment', [['検証', '検証'], ['本番', '本番']]),
+      field('画面の URL (パスなし)', 'baseUrl', { placeholder: 'https://app.example' }),
+      field('ログインの画面の URL', 'pageUrl'),
+      field('利用者名の環境変数', 'usernameEnv', { placeholder: 'YATA_SECRET_…' }),
+      field('パスワードの環境変数', 'passwordEnv', { placeholder: 'YATA_SECRET_…' }),
+      field('ログイン後にだけ出る文字', 'loggedInText'),
+      h('label', {}, '登録する画面 (1行に1つ)', h('textarea', { name: 'screens', rows: 3 })),
+      h('label', {}, '調べないパス (1行に「正規表現 理由」)', h('textarea', { name: 'excludes', rows: 3 })),
+      field('イメージ', 'image', { placeholder: 'registry.example/app@sha256:…' }),
+      field('署名の公開鍵のファイル名', 'publicKey'),
+      field('Kafka の試験の設定ファイル名', 'kafka'),
+      h('label', {}, 'MCP サーバの試験の設定 (JSON。検証環境だけ)', h('textarea', { name: 'mcp', rows: 5,
+        placeholder: '{"baseUrl":"https://mcp.example","path":"/mcp","roles":[{"name":"一般","tokenEnv":"YATA_SECRET_…"}],"tools":[{"name":"search","allow":["一般"]}]}' })),
+      h('label', {}, 'Postgres の試験の設定 (JSON。検証環境だけ)', h('textarea', { name: 'postgres', rows: 5,
+        placeholder: '{"host":"db.example","port":5432,"database":"shop","roles":[{"name":"一般","userEnv":"YATA_SECRET_…","passwordEnv":"YATA_SECRET_…"}],"tables":[{"name":"public.orders","pii":false,"read":["一般"],"write":[]}]}' })),
+      h('label', {}, 'Iceberg の試験の設定 (JSON。検証環境だけ)', h('textarea', { name: 'iceberg', rows: 5,
+        placeholder: '{"baseUrl":"https://catalog.example","namespace":"sales","roles":[{"name":"一般","tokenEnv":"YATA_SECRET_…"}],"tables":[{"name":"sales.orders","pii":false,"read":["一般"]}]}' }))],
+      '登録する', async v => {
+      const config = {};
+      if (v.baseUrl) {
+        config.web = { baseUrl: v.baseUrl, startPath: '/', maxMinutes: 5, screens: lines(v.screens),
+          excludes: lines(v.excludes).map(l => ({ pattern: l.split(/\s+/)[0], reason: l.split(/\s+/).slice(1).join(' ') })) };
+        if (v.pageUrl) config.web.login = { pageUrl: v.pageUrl, usernameEnv: v.usernameEnv,
+          passwordEnv: v.passwordEnv, loggedInText: v.loggedInText, checkPath: '/' };
+      }
+      if (v.image) config.image = { ref: v.image, publicKey: v.publicKey || null };
+      if (v.kafka) config.kafka = { configFile: v.kafka };
+      for (const k of ['mcp', 'postgres', 'iceberg']) if (v[k] && v[k].trim()) config[k] = JSON.parse(v[k]);
+      await api('/targets', 'POST', { name: v.name, site: v.site, environment: v.environment, config });
+      location.hash = '#target/' + v.name;
+    }), h('p', { class: 'muted' }, '管理者以外の登録は、管理者の承認の後で使えます。'))];
+  },
+
+  async target(name) {
+    const t = await api('/targets/' + encodeURIComponent(name));
+    const me = await api('/me');
+    return [title(t.name, t.config && t.status === 'ACTIVE' && button('今すぐ診断する', async () => {
+      await api(`/targets/${t.name}/jobs`, 'POST');
+      location.hash = '#progress';
+    }, 'primary')),
+    card(null, h('p', {}, `サイト: ${t.site} / 環境: ${t.environment} / 状態: ${STATUS[t.status]}`)),
+    t.config && card('設定', h('pre', {}, JSON.stringify(t.config, null, 2))),
+    t.ownership_token && (t.config.web || t.config.mcp || t.config.postgres || t.config.iceberg) && card('所有の確認',
+      (t.config.web || t.config.mcp) && h('p', {}, '対象の /.well-known/yata-scan-allowed に、次の値を置きます。'),
+      t.config.postgres && h('p', {}, 'Postgres は、データベースの説明 (COMMENT ON DATABASE) に次の値を置きます。'),
+      t.config.iceberg && h('p', {}, 'Iceberg は、設定した名前空間のプロパティ yata-scan-allowed に次の値を置きます。'),
+      h('pre', {}, t.ownership_token)),
+    me.admin && t.config && t.config.web && card('画面キャプチャ', h('p', {}, t.config.web.screenshots
+        ? '撮ります。画像には画面の値がそのまま写ります。担当者と管理者だけが見られ、最新の1回分を残します。'
+        : '撮りません。画像には画面の値がそのまま写るため、テスト用のデータを使う検証環境だけで撮れます。'),
+      t.environment === '検証' && h('div', { class: 'actions' }, button(t.config.web.screenshots ? '撮るのをやめる' : '画面キャプチャを撮る', async () => {
+        await api(`/admin/targets/${t.name}/screenshots`, 'PUT', { on: !t.config.web.screenshots });
+        await render();
+      }, t.config.web.screenshots ? 'danger' : 'primary'))),
+    me.admin && card('対象の名前を変える', form([field('新しい名前 (英小文字、数字、-)', 'name', { value: t.name, maxlength: '63' })],
+      '名前を変える', async v => { await api(`/admin/targets/${t.name}/name`, 'PUT', { name: v.name }); location.hash = '#target/' + v.name; })),
+    card('これまでの結果', reportTable(t.runs, (await api('/jobs')).filter(j => j.target === t.name), false))];
+  },
+
+  async progress() {
+    const jobs = (await api('/jobs')).filter(j => j.status === 'RUNNING' || j.status === 'QUEUED').sort((a, b) => a.id - b.id);
+    if (jobs.length) timer = setTimeout(render, 1000);
+    let free = Date.now();   // 次の依頼が始められる時刻の目安 (実行は1件ずつ)
+    const cards = jobs.map(j => {
+      const expected = Number(j.expected) || 0;
+      const running = j.status === 'RUNNING';
+      const elapsed = running ? Math.max(0, (Date.now() - new Date(j.started_at)) / 1000) : 0;
+      const start = running ? Date.now() - elapsed * 1000 : free;
+      const end = expected ? Math.max(Date.now(), start + expected * 1000) : null;
+      free = end || free;
+      const steps = [...(j.web ? ['所有の確認', '診断の準備', 'リンクの巡回', 'ブラウザで巡回', '# の画面を開く', '指摘の解析', '結果のまとめ'] : []),
+        ...(j.image ? ['部品の検査', '署名の確認'] : []), ...(j.mcp ? ['MCP の試験'] : []), ...(j.postgres ? ['Postgres の試験'] : []), ...(j.iceberg ? ['Iceberg の試験'] : []), ...(j.kafka ? ['Kafka の試験'] : []), '判定'];
+      const at = running ? steps.indexOf(j.stage) : -1;
+      const plan = !expected ? '完了予定: 初めての対象のため、まだ分かりません'
+        : running && elapsed > expected ? `完了予定: 過去の平均 (${duration(expected)}) を過ぎています`
+          : `完了予定: ${new Date(end).toLocaleTimeString('ja-JP')} ごろ (残り約${duration((end - Date.now()) / 1000)})`;
+      const lines = (j.log || '').split('\n').filter(Boolean);
+      const screens = lines.filter(l => l.includes('画面を開きました')).length;
+      return card(null, h('div', { class: 'head' }, h('h2', {}, link('#target/' + j.target, j.target)),
+          h('span', { class: 'muted' }, `番号 ${j.id}、依頼 ${j.requested_by}`)),
+        h('ol', { class: 'steps' }, steps.map((name, i) => h('li', { class: i < at ? 'done' : i === at ? 'now' : null,
+          'aria-current': i === at ? 'step' : null }, name))),
+        h('progress', { max: '100', value: running && expected ? Math.min(95, Math.round(elapsed / expected * 100)) : running ? null : '0' }),
+        h('p', {}, running ? `経過 ${duration(elapsed)}。${plan}` : `順番待ちです。${plan}`),
+        running && j.web && liveScreens(j, lines),
+        running && h('h3', {}, '実行の記録'),
+        running && screens > 0 && h('p', { class: 'muted' }, `開いた画面: ${screens}件`),
+        running && h('pre', { class: 'console' }, lines.slice(-300).join('\n')));
+    });
+    // 流れる画面は、いつも最新の行を見せる
+    setTimeout(() => document.querySelectorAll('.console').forEach(c => { c.scrollTop = c.scrollHeight; }));
+    return [title('診断状況', h('a', { href: '#results' }, '終わった診断は診断レポート')),
+      cards.length ? cards : card(null, h('p', { class: 'muted' }, '診断中のものはありません'))];
+  },
+
+  async results() {
+    const [runs, jobs] = await Promise.all([api('/runs'), api('/jobs')]);
+    return [title('診断レポート'), card(null, reportTable(runs, jobs))];
+  },
+
+  async runs(id) {
+    const r = await api('/runs/' + encodeURIComponent(id));
+    const v = r.verdict;
+    const covered = r.results.map(x => x.coverage).find(Boolean);
+    const count = d => r.findings.filter(f => f.diff === d).length;
+    const order = { HIGH: 0, MEDIUM: 1, LOW: 2 };
+    const rows = [...r.findings].sort((a, b) => order[a.finding.severity] - order[b.finding.severity]);
+    const tone = toneOf(r.outcome);
+    return [title(r.name || r.target + ' の診断レポート',
+        h('a', { class: 'button primary', href: `/api/runs/${r.id}/report.html`, target: '_blank', rel: 'noopener' }, 'レポート (印刷で PDF)'),
+        h('a', { class: 'button', href: `/api/runs/${r.id}/report.json` }, 'JSON')),
+      r.operates && card('レポートの名前', form([field('名前 (空にすると元の表示)', 'name', { value: r.name, maxlength: '100' })],
+        '名前を付ける', v => api(`/runs/${r.id}/name`, 'PUT', { name: v.name }))),
+      r.name && h('p', {}, `対象: ${r.target}`),
+      h('p', { class: 'muted' }, `${time(r.evaluated_at)} 判定、ルールの版 ${r.policy_version}` +
+        (covered ? `、見つけた${covered.total}画面のうち${covered.examined}画面を調べました` : '')),
+      h('section', { class: 'verdict ' + tone }, h('strong', {}, OUTCOME[r.outcome]), v.reasons.map(x => h('div', {}, x))),
+      card(null, h('div', { class: 'counts' },
+        ['HIGH', 'MEDIUM', 'LOW'].map(s => h('span', { class: v.severityCounts[s] ? 'n' + s : null }, SEVERITY[s], h('b', {}, v.severityCounts[s]))),
+        Object.entries(DIFF).map(([k, t]) => h('span', {}, t, h('b', {}, count(k)))))),
+      r.operates && rows.length > 0 && advice(r.id),
+      ...screenCards(r),
+      card('指摘', h('div', { class: 'findings' }, table(['重要度', '指摘', '場所', '差分', '担当', '期限'], rows.map(f => [
+        badge(f.finding.severity),
+        link(`#finding/${r.id}/${f.engine}/${f.finding.fingerprint}`, f.finding.summary +
+          (f.finding.evidence.cve ? ' ' + f.finding.evidence.cve : f.finding.evidence.rule ? ': ' + f.finding.evidence.rule : '')),
+        f.finding.location, DIFF[f.diff] + (f.exclusion && f.exclusion.status === 'APPROVED' ? ' (除外)' : ''),
+        f.record && f.record.assignee || '-', f.record && f.record.due || '-']), '指摘はありません'))),
+      covered && covered.missed.length > 0 && card('調べられなかった画面', h('ul', {}, covered.missed.map(m => h('li', {}, m)))),
+      card('確認の一覧', table(['確認', '状態', '理由'], v.checks.map(c => [c.id,
+        { PASSED: '合格', FAILED: '不合格', ERROR: '失敗', NOT_RUN: '未実施' }[c.status], c.reason || '']))),
+      await shotCard(r)];
+  },
+
+  async finding(runId, engine, fingerprint) {
+    const r = await api('/runs/' + encodeURIComponent(runId));
+    const f = r.findings.find(x => x.engine === engine && x.finding.fingerprint === fingerprint);
+    if (!f) return [title('指摘が見つかりません')];
+    const key = { target: r.target, engine, fingerprint };
+    const e = f.exclusion;
+    return [title(f.finding.summary, h('a', { class: 'button', href: '#runs/' + r.id }, '結果へ戻る')),
+      card(null, table(['項目', '内容'], [['重要度', badge(f.finding.severity)], ['場所', f.finding.location],
+        ['確認', f.finding.checkId], ['エンジン', engine],
+        ...Object.entries(f.finding.evidence).map(([k, v]) => [k, String(v)]),
+        ['状態', f.record ? STATUS[f.record.status] : '-'], ['期限', f.record && f.record.due || '-']])),
+      r.operates && advice(r.id, fingerprint),
+      r.operates && card('担当', form([field('担当者', 'assignee', { value: f.record && f.record.assignee })], '記録する',
+        v => api('/findings', 'PUT', { ...key, assignee: v.assignee || null }))),
+      card('除外', e && h('p', {}, `${STATUS[e.status]}: ${e.reason} (期限 ${e.expires}、申請 ${e.requested_by}` +
+          (e.approved_by ? `、判断 ${e.approved_by}` : '') + (e.self_approved ? '、自己承認' : '') + ')'),
+        r.operates && form([field('理由', 'reason', { required: true }), field('期限', 'expires', { type: 'date', required: true })],
+          '除外を申請する', v => api('/exclusions', 'POST', { ...key, ...v })),
+        h('p', { class: 'muted' }, '承認された除外は、次の判定から件数に入れません。'))];
+  },
+
+  async components() {
+    const [rows, saved] = await Promise.all([api('/components'), api('/loss')]);
+    // 影響シミュレーションの保存した入力値で試算する。保存がなければ初期値
+    const state = saved.state || Loss.initial();
+    const amount = r => h('b', { class: r.net >= 0 ? 'gain' : 'lose' }, Loss.signed(r.net));
+    // 参考値がある CVE だけ、部品ごとに試算する。インターネットから届くかは、保存した選択を使う
+    const estimate = list => {
+      const hits = Loss.LIBRARIES.filter(l => list.some(c => c.cve === l[1])).map(([, , , , , , flags, reachable]) => {
+        const on = [...flags, ...(reachable && state.conditions.net.on ? ['net'] : [])];
+        return Loss.calc(state, 1, on.reduce((a, k) => a + Number(state.conditions[k].points || 0), 0));
+      }).sort((a, b) => b.pu - a.pu);
+      return hits.length ? [Loss.percent(hits[0].pu), ' / ', amount(hits[0])] : '-';
+    };
+    const order = ['HIGH', 'MEDIUM', 'LOW'];
+    // 対象と部品 (版) ごとに1行にまとめる
+    const groups = new Map();
+    for (const c of rows) {
+      const key = JSON.stringify([c.target, c.component, c.installed]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(c);
+    }
+    const parts = [...groups.values()].map(list => ({ list, first: list[0],
+      level: Math.min(...list.map(c => order.indexOf(c.severity))),
+      count: order.map(s => list.filter(c => c.severity === s).length),
+      fixed: [...new Set(list.map(c => c.fixed).filter(Boolean))],
+      due: list.map(c => c.due).filter(Boolean).sort()[0] }))
+      .sort((a, b) => a.level - b.level || b.count[0] - a.count[0] || b.list.length - a.list.length);
+    const ids = list => { const all = list.map(c => c.cve).filter(Boolean); return all.length > 3 ? `${all.slice(0, 3).join('、')} ほか ${all.length - 3}件` : all.join('、') || '-'; };
+    return [title('ライブラリレポート'),
+      parts.length ? card(null, h('div', { class: 'counts' }, h('span', {}, '部品', h('b', {}, parts.length)),
+        order.map((s, i) => h('span', { class: 'n' + s }, SEVERITY[s], h('b', {}, parts.reduce((n, p) => n + p.count[i], 0)))))) : null,
+      card('影響シミュレーション', table(['見方', '直す場合の損益', '直さない', '直す'],
+          [['直す効果を小さく見た場合', 0], ['普通', 1], ['直す効果を大きく見た場合', 2]].map(([name, i]) => {
+            const r = Loss.calc(state, i);
+            return [name, amount(r), Loss.yen(r.unfixed), Loss.yen(r.fixed)];
+          })),
+        h('p', { class: 'muted' }, saved.saved_by ? `保存した入力値での試算です (保存: ${saved.saved_by})。` : '初期値 (仮の値) での試算です。'),
+        h('p', {}, link('#admin/loss', '入力値を変える'))),
+      card(null, h('div', { class: 'findings-wide' }, table(['重要度', '部品', '現在の版', '直った版', '高', '中', '低', 'CVE', '対象', '期限', '年間確率 / 損益'], parts.map(p => [
+        badge(order[p.level]), h('b', {}, p.first.component || '-'), p.first.installed || '-',
+        p.fixed.join('、') || h('span', { class: 'muted' }, 'まだありません'), ...p.count, ids(p.list),
+        link('#target/' + p.first.target, p.first.target), p.due || '-', estimate(p.list)]), '弱点のある部品の指摘はありません')),
+        h('p', { class: 'muted' }, '年間確率と損益は、参考値がある CVE だけに表示します。その脆弱性が1つ残っていた場合の試算です。'))];
+  },
+
+  // part: 'settings' は試算に使う値、'test' は結果と条件
+  async loss(part = 'settings') {
+    const [saved, components] = await Promise.all([api('/loss'), api('/components')]);
+    const state = saved.state || Loss.initial();
+    const canSave = me.admin || me.operator;
+    const root = h('div', { class: 'stack' });
+    const results = h('div', { 'aria-live': 'polite' });
+    const references = h('div', {});
+    const warnings = h('p', { role: 'status', class: 'warn' });
+    const input = (value, label, onchange, type = 'number') => h('input', { type, min: type === 'number' ? '0' : null, value,
+      'aria-label': label, oninput: e => { onchange(e.target.value); update(); } });
+    const toggle = (on, label, onclick) => h('button', { type: 'button', class: on ? 'on' : null, 'aria-pressed': String(on), onclick }, label);
+    const result = (name, note, r) => h('section', { class: 'result' }, h('h2', {}, name), h('p', { class: 'muted' }, note),
+      h('strong', { class: r.net >= 0 ? 'gain' : 'lose' }, Loss.signed(r.net)),
+      h('p', {}, `直さない ${Loss.yen(r.unfixed)}、直す ${Loss.yen(r.fixed)}`), h('p', {}, `事故1回の損失 ${Loss.yen(r.loss)}`));
+
+    // 入力のたびに、結果の部分だけを描き直す (入力欄の位置を保つ)
+    function update() {
+      const b = Loss.calc(state, 1);
+      results.replaceChildren(h('div', { class: 'results' },
+        result('直す効果を小さく見た場合', '損失と事故確率は低め、直す費用は高め', Loss.calc(state, 0)),
+        result('普通', 'すべて普通の値', b),
+        result('直す効果を大きく見た場合', '損失と事故確率は高め、直す費用は低め', Loss.calc(state, 2))),
+      h('p', {}, `直さない場合の年間確率 (普通) ${Loss.percent(Math.min(1, Number(state.values.pu.v[1]) / 100 || 0))} → ${Loss.percent(b.pu)}。`
+        + `損得が分かれる年間確率 ${b.breakEven <= 1 ? Loss.percent(b.breakEven) : '100%超'}。`
+        + `${state.years}年間に1回以上起きる確率は、直さない ${Loss.percent(b.hitUnfixed)}、直す ${Loss.percent(b.hitFixed)}`));
+      references.replaceChildren(table(['ライブラリ', '深刻度', '悪用の状況', '修正済みの版', '影響する条件', '年間確率', '直す場合の損益', '試算'],
+        Loss.LIBRARIES.map(([name, cve, score, status, fixed, when, flags, reachable]) => {
+          const on = [...flags, ...(reachable && state.conditions.net.on ? ['net'] : [])];
+          const r = Loss.calc(state, 1, on.reduce((a, k) => a + Number(state.conditions[k].points || 0), 0));
+          return [h('span', {}, h('b', {}, name), ' ', cve), score, status, fixed, when, Loss.percent(r.pu),
+            h('b', { class: r.net >= 0 ? 'gain' : 'lose' }, Loss.signed(r.net)),
+            h('button', { type: 'button', onclick: () => apply(flags) }, '入れる')];
+        })));
+      const left = Loss.ITEMS.filter(([k]) => state.values[k].st === '仮').length;
+      const problems = Loss.ITEMS.flatMap(([k, name]) => {
+        const x = state.values[k], v = x.v.map(Number);
+        return [...(v[0] > v[1] || v[1] > v[2] ? [`${name}: 低め、普通、高めの順に大きくしてください。`] : []),
+          ...(x.st === '確認' && (!x.why.trim() || !x.who.trim()) ? [`${name}: 根拠と担当を入力してください。`] : [])];
+      });
+      warnings.textContent = [left ? `仮の値が${left}件残っています。` : '', problems[0] || ''].join(' ').trim();
+    }
+
+    // 条件だけを写す。インターネットから届くかは、利用者の選択を残す
+    function apply(flags) {
+      for (const k of ['kev', 'epss', 'noauth']) state.conditions[k].on = flags.includes(k);
+      draw();
+    }
+
+    function row(key, name, unit) {
+      const x = state.values[key];
+      const changed = () => { x.at = Loss.today(); };
+      return [h('span', {}, h('b', {}, name), ` (${unit})`),
+        ...[0, 1, 2].map(i => input(x.v[i], `${name} ${['低め', '普通', '高め'][i]}`, v => { x.v[i] = v; changed(); })),
+        h('select', { 'aria-label': `${name} 状態`, class: x.st === '仮' ? 'on' : null, onchange: e => { x.st = e.target.value; changed(); draw(); } },
+          [['仮', '仮の値'], ['調査', '公開調査'], ['確認', '社内で確認']].map(([v, t]) => h('option', { value: v, selected: x.st === v }, t))),
+        input(x.why, `${name} 根拠`, v => { x.why = v; changed(); }, 'text'),
+        input(x.who, `${name} 担当`, v => { x.who = v; changed(); }, 'text'), x.at || '-'];
+    }
+
+    // 部品の検査で見つけた脆弱性。悪用の状況は調べていないので、条件は自分で選ぶ
+    const found = () => card('診断で見つかった脆弱性', table(['重要度', '部品', 'CVE', '対象'],
+      components.slice(0, 50).map(c => [badge(c.severity), c.component || '-', c.cve || '-', link('#target/' + c.target, c.target)]),
+      'ライブラリレポートに指摘はありません (イメージの対象を診断すると出ます)'),
+    h('p', { class: 'muted' }, '悪用の状況 (KEV、EPSS) は自動では調べません。CVE を確かめて、下の条件を選んでください。'));
+
+    function draw() {
+      const period = card(null, h('p', {}, '重大な指摘を直さない場合と直す場合の費用を、同じ期間で比べます。プラスなら直すほうが得です。'),
+        h('div', { class: 'actions' }, Loss.SIZES.map((s, i) => toggle(state.size === i, s.label, () => { Loss.pick(state, i); draw(); })),
+          h('label', { class: 'small' }, '比べる期間 (年)', input(state.years, '比べる期間 (年)', v => { state.years = v; })),
+          h('label', { class: 'small' }, '影響するシステム数', input(state.systems, '影響するシステム数', v => { state.systems = v; }))),
+        h('p', {}, link('#tests/impact', '試算の結果を見る')));
+      const values = card('試算に使う値', warnings, table(['項目', '低め', '普通', '高め', '状態', '根拠', '担当', '更新日'],
+        Loss.ITEMS.map(([k, name, unit]) => row(k, name, unit))),
+      h('p', { class: 'muted' }, '金額は期待値です。1年に起きる事故は最大1回として計算します。影響するシステム数は、停止の損失、漏えい人数、最初に直す費用に掛けます。'));
+      const test = () => [results, found(),
+        card('悪用されやすい脆弱性の条件', h('p', { class: 'muted' }, '当てはまる条件を選ぶと、直さない場合の年間確率が上がります。足すポイントは仮の値です。'),
+          h('div', { class: 'conditions' }, Loss.CONDITIONS.map(([k, label]) => {
+            const c = state.conditions[k];
+            return h('div', {}, toggle(c.on, label, () => { c.on = !c.on; draw(); }),
+              h('label', { class: 'small' }, '足すポイント', input(c.points, `${label} 足すポイント`, v => { c.points = v; })));
+          }))),
+        card('ライブラリの参考値', h('p', { class: 'muted' },
+          'その脆弱性が1つ残っていた場合の試算です。上の結果には影響しません。公開情報の参考値 (2026-12-30 時点) で、EPSS は日々変わります。'), references),
+        card(null, link('#admin/loss', '試算に使う値を変える'))];
+      root.replaceChildren(...(part === 'test' ? test() : [period, values]));
+      update();
+      translate(root);
+    }
+
+    draw();
+    return [title(part === 'test' ? '影響シミュレーション' : '影響シミュレーションの設定', saved.saved_by && h('span', { class: 'muted' }, `保存: ${saved.saved_by}`),
+      canSave && h('button', { type: 'button', onclick: act(async () => { await api('/loss', 'DELETE'); }) }, '初期値に戻す'),
+      canSave && h('button', { type: 'button', class: 'primary', onclick: act(async () => { await api('/loss', 'PUT', { state }); }) }, '保存する')),
+      root];
+  },
+
+  async rules() {
+    const r = await api('/rules');
+    return [title('ルール設定'), card('合格の条件 (版 ' + r.version + ')', h('ul', {}, r.conditions.map(c => h('li', {}, c))),
+      h('p', { class: 'muted' }, 'この版では、条件を画面から変えられません。')),
+      card('必要な確認', table(['種類', '確認'], Object.entries(r.checks).map(([k, v]) => [
+        { WEB: '画面', IMAGE: 'イメージ', KAFKA: 'Kafka' }[k], v.join('、')])))];
+  },
+
+  async schedules() {
+    const [rows, targets] = await Promise.all([api('/schedules'), api('/targets')]);
+    return [title('定期実行'), card(null, table(['対象', '頻度', '時刻', '登録', ''], rows.map(s => [s.target,
+      s.weekday ? '毎週 ' + WEEK[s.weekday] + '曜' : '毎日', s.time, s.created_by,
+      button('削除', () => api('/schedules/' + s.id, 'DELETE'), 'danger')])),
+      h('p', { class: 'muted' }, '予定の時刻から1時間以内に始められなければ、見送って通知します。')),
+      (me.admin || me.operator) && card('予定の追加', form([
+        choose('対象', 'target', targets.filter(t => t.status === 'ACTIVE').map(t => [t.name, t.name])),
+        choose('頻度', 'weekday', [['', '毎日'], ...WEEK.slice(1).map((w, i) => [i + 1, '毎週 ' + w + '曜'])]),
+        field('時刻', 'time', { type: 'time', required: true, value: '02:00' })], '追加する',
+        v => api('/schedules', 'POST', { target: v.target, weekday: v.weekday ? Number(v.weekday) : null, time: v.time })))];
+  },
+
+  async admin(tab = 'rules') {
+    // 影響シミュレーションとルール設定はだれでも開ける。ほかの項目は管理者だけ
+    if (tab !== 'loss' && tab !== 'rules' && !me.admin) return [title('権限がありません')];
+    const tabs = h('nav', { class: 'tabs', 'aria-label': '設定' }, [['rules', 'ルール設定'], ['loss', '影響シミュレーション'], ...(me.admin
+      ? [['status', '状態'], ['approvals', '承認待ち'], ['sites', '担当サイト'], ['audit', '操作の記録'], ['notify', '通知先'], ['login', 'ログイン']] : [])]
+      .map(([k, t]) => h('a', { href: '#admin/' + k, 'aria-current': k === tab ? 'page' : null }, t)));
+    // どの項目も「設定」の見出し、タブ、中身の順。中身の見出しは一段下げる
+    if (tab === 'loss' || tab === 'rules') {
+      const [head, ...rest] = await pages[tab]();
+      const h1 = head.querySelector('h1');
+      h1.replaceWith(h('h2', {}, ...h1.childNodes));
+      return [title('設定'), tabs, head, ...rest];
+    }
+    let body;
+    if (tab === 'approvals') {
+      const a = await api('/admin/approvals');
+      const decide = (path, approve) => () => api(path, 'POST', { approve });
+      body = [card('対象の登録', table(['対象', 'サイト', '申請', '設定', ''], a.targets.map(t => [t.name, t.site,
+          t.requested_by, h('pre', {}, JSON.stringify(t.config, null, 2)), [
+            button('承認', decide('/admin/targets/' + t.name, true), 'primary'),
+            button('却下', decide('/admin/targets/' + t.name, false), 'danger')]]))),
+        card('除外', table(['対象', '指摘', '理由', '期限', '申請', '状態', ''], a.exclusions.map(e => [e.target,
+          [badge(e.severity), ' ', e.summary, ' ', e.location], e.reason, e.expires, e.requested_by, STATUS[e.status], [
+            e.status === 'PENDING' && button('承認', decide('/admin/exclusions/' + e.id, true), 'primary'),
+            button(e.status === 'PENDING' ? '却下' : '取り消す', decide('/admin/exclusions/' + e.id, false), 'danger')]])))];
+    } else if (tab === 'sites') {
+      const rows = await api('/admin/sites');
+      body = [card('担当サイト', table(['利用者', 'サイト', ''], rows.map(s => [s.username, s.site, button('外す',
+          () => api(`/admin/sites/${encodeURIComponent(s.username)}/${encodeURIComponent(s.site)}`, 'DELETE'), 'danger')]))),
+        card('追加', form([field('利用者名', 'username', { required: true }), field('サイト', 'site', { required: true })],
+          '追加する', v => api('/admin/sites', 'POST', v)))];
+    } else if (tab === 'audit') {
+      const rows = await api('/admin/audit');
+      body = [card('操作の記録', table(['日時', '利用者', '操作', '対象', '内容'],
+        rows.map(x => [time(x.at), x.actor, x.action, x.target || '', x.detail || ''])))];
+    } else if (tab === 'login') {
+      const s = await api('/admin/login');
+      const set = off => async () => { await api('/admin/login', 'POST', { off }); location.reload(); };
+      body = [card('ログイン', h('p', {}, s.off ? 'ログインを外しています。この Mac でアクセスできる人やプログラムは、だれでも管理者として操作できます。'
+          : 'ログインが必要です。'),
+        s.available ? h('div', { class: 'actions' }, s.off ? button('ログインを有効にする', set(false), 'primary')
+          : button('ログインを外す (手元の開発用)', set(true), 'danger'))
+          : h('p', { class: 'muted' }, 'ログインを外せるのは、手元モードで 127.0.0.1 だけで動かしているときです。'))];
+    } else if (tab === 'notify') {
+      const s = await api('/admin/status');
+      body = [card('通知先', h('p', {}, s.webhook ? '外部の送り先 (YATA_WEBHOOK_URL) を設定しています。'
+          : '外部の送り先は未設定です。画面の通知だけです。起動時の YATA_WEBHOOK_URL で指定します。'),
+        h('div', { class: 'actions' }, button('通知を試す', () => api('/admin/notify-test', 'POST'))))];
+    } else {
+      const s = await api('/admin/status');
+      body = [card('緊急停止', h('p', {}, s.stopped ? '停止しています。新しい診断は始まりません。' : '停止していません。'),
+          h('div', { class: 'actions' }, s.stopped
+            ? button('停止を解除する', () => api('/admin/stop', 'POST', { stopped: false }).then(reload), 'primary')
+            : button('緊急停止する', () => api('/admin/stop', 'POST', { stopped: true }).then(reload), 'danger'))),
+        card('エンジンと情報の日付', table(['エンジン', '版', '情報の日付', '最後の実行'],
+          s.engines.map(e => [e.engine, e.version, time(e.feed_date), time(e.last_used)]), 'まだ実行していません')),
+        card('動かし方', table(['項目', '値'], [['モード', s.mode], ['ZAP のイメージ', s.zapImage]]))];
+    }
+    return [title('設定'), tabs, body];
+  },
+};
+
+// 通知のベル。開いている間は未読の印を残し、閉じたら既読にする
+const SEEN = 'yata.seen';
+let notices = [];
+function bellDraw() {
+  const seen = Number(localStorage.getItem(SEEN) || 0);
+  const unread = notices.filter(n => n.id > seen).length;
+  const count = document.getElementById('bellCount');
+  count.textContent = unread > 9 ? '9+' : unread;
+  count.hidden = !unread;
+  const list = document.getElementById('bellList');
+  list.replaceChildren(...(notices.length ? notices.map(n => h('li', { class: n.id > seen ? 'unread' : null },
+    h('a', { href: n.run_id ? '#runs/' + n.run_id : '#results' }, n.message, h('span', { class: 'muted' }, time(n.at)))))
+    : [h('li', { class: 'muted' }, '通知はありません。')]));
+  translate(list);
+}
+function bellStart() {
+  const bell = document.getElementById('bell');
+  const panel = document.getElementById('bellPanel');
+  const open = show => { panel.hidden = !show; bell.setAttribute('aria-expanded', String(show)); };
+  const close = () => {
+    if (panel.hidden) return;
+    open(false);
+    if (notices.length) localStorage.setItem(SEEN, notices[0].id);
+    bellDraw();
+  };
+  bell.onclick = () => panel.hidden ? open(true) : close();
+  document.addEventListener('click', e => { if (!e.target.closest('.bellWrap') || e.target.closest('#bellList a')) close(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+  const tick = () => api('/notifications').then(n => { notices = n; bellDraw(); }).catch(() => {})
+    .finally(() => setTimeout(tick, 15000));
+  tick();
+}
+
+async function reload() {
+  me = await api('/me');
+  const banner = document.getElementById('banner');
+  banner.textContent = (me.loginOff ? 'ログインを外しています (手元の開発用)。 ' : '') + (me.stopped ? '緊急停止中です。 ' : '') + (me.mode === 'local' ? '手元モードです。結果は参考扱いです。' : '');
+  banner.hidden = !banner.textContent;
+  translate(banner);
+}
+
+async function render() {
+  clearTimeout(timer);
+  const [page, ...args] = (location.hash.slice(1) || 'targets').split('/');
+  try {
+    if (!me) {
+      await reload();
+      const logout = document.getElementById('logout');
+      logout.hidden = me.loginOff;
+      logout.title = 'ログアウト: ' + me.name + (me.admin ? ' (管理者)' : me.operator ? ' (診断担当)' : ' (閲覧者)');
+      translate(document.querySelector('header'));
+      bellStart();
+    }
+    const content = await (pages[page] || pages.targets)(...args.map(decodeURIComponent));
+    view.replaceChildren(...content.flat().filter(Boolean));
+    translate(view);
+    for (const a of document.querySelectorAll('header nav > a, header nav a.gear')) {
+      a.getAttribute('href').split('/')[0] === '#' + page ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+    }
+  } catch (e) {
+    say(e.message);
+  }
+}
+
+addEventListener('hashchange', () => { say(''); render(); });
+render();

@@ -1,0 +1,270 @@
+package io.quarkusdroneshop.yata.infrastructure.run;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.quarkusdroneshop.yata.domain.schedule.Cycle;
+import io.quarkusdroneshop.yata.domain.verdict.Kind;
+import io.quarkusdroneshop.yata.domain.verdict.Verdict;
+import io.quarkusdroneshop.yata.infrastructure.data.Db;
+import io.quarkusdroneshop.yata.model.EngineResult;
+import jakarta.enterprise.context.ApplicationScoped;
+import java.time.temporal.ChronoUnit;
+import java.time.format.DateTimeFormatter;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.sql.Date;
+import java.sql.SQLException;
+import java.time.DayOfWeek;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.jboss.logging.Logger;
+
+/**
+ * 待っている実行を1件ずつ動かす。順番に1件だけなので、同じサイトの診断は重ならない。
+ * 定期実行の時刻もここで確かめる。
+ */
+@ApplicationScoped
+public class JobRunner {
+
+    private static final Logger LOG = Logger.getLogger(JobRunner.class);
+
+    private final Db db;
+    private final Engines engines;
+    private final Evaluator evaluator;
+    private volatile Thread worker;
+    private volatile boolean running;
+
+    @ConfigProperty(name = "yata.webhook-url")
+    Optional<String> webhook;
+    @ConfigProperty(name = "yata.public-url")
+    String publicUrl;
+
+    JobRunner(Db db, Engines engines, Evaluator evaluator) {
+        this.db = db;
+        this.engines = engines;
+        this.evaluator = evaluator;
+    }
+
+    public void start() {
+        db.schema();
+        // 前の起動の途中で終わった実行は、失敗にする
+        db.update("UPDATE job SET status = 'FAILED', message = '再起動で中断しました', finished_at = now() "
+                + "WHERE status = 'RUNNING'");
+        worker = new Thread(this::loop, "yata-jobs");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private void loop() {
+        while (true) {
+            try {
+                if (!db.stopped()) {
+                    schedules(LocalDateTime.now());
+                    Map<String, Object> job = db.first("UPDATE job SET status = 'RUNNING', started_at = now() "
+                            + "WHERE id = (SELECT id FROM job WHERE status = 'QUEUED' ORDER BY id LIMIT 1) "
+                            + "RETURNING id, target, requested_by");
+                    if (job != null) {
+                        execute((Long) job.get("id"), (String) job.get("target"), (String) job.get("requested_by"));
+                        continue;
+                    }
+                }
+                Thread.sleep(2000);
+            } catch (InterruptedException e) {
+                // 緊急停止の割り込み。次の周回を続ける
+            } catch (RuntimeException | Error e) {
+                LOG.error("定期の処理に失敗しました", e);
+                try {
+                    Thread.sleep(10000);
+                } catch (InterruptedException ignored) {
+                    // 続ける
+                }
+            }
+        }
+    }
+
+    private void execute(long id, String target, String by) {
+        running = true;
+        try {
+            Map<String, Object> row = db.first("SELECT config, ownership_token, approved_by, environment FROM target "
+                    + "WHERE name = ? AND status = 'ACTIVE'", target);
+            if (row == null) {
+                finish(id, "FAILED", "対象が承認されていません", null);
+                return;
+            }
+            JsonNode config = Db.tree(row.get("config"));
+            // 呼ぶ API を保存してある検証環境の対象は、API の試験も一緒に行う
+            if ("検証".equals(row.get("environment")) && config.has("web")) {
+                Map<String, Object> saved = db.first("SELECT value FROM setting WHERE key = ?", "apitest:" + target);
+                if (saved != null) {
+                    JsonNode plan = Db.JSON.readTree((String) saved.get("value")).path("plan");
+                    if (!plan.path("apis").isEmpty()) {
+                        ((ObjectNode) config).set("api", plan);
+                    }
+                }
+            }
+            Map<String, byte[]> shots = new LinkedHashMap<>();
+            List<EngineResult> results = engines.run(target, config, (String) row.get("ownership_token"),
+                    (String) row.get("approved_by"), stage -> {
+                        // 「! 」で始まる行は、通知にも出す。同じ文は一度だけ
+                        if (stage.startsWith("! ")) {
+                            String notice = stage.substring(2);
+                            if (db.first("SELECT 1 FROM notification WHERE message = ?", notice) == null) {
+                                notify(target, notice, null);
+                            }
+                            progress(id, "> " + notice);
+                        } else {
+                            progress(id, stage);
+                        }
+                    },
+                    // 検証環境でなければ撮らない
+                    "検証".equals(row.get("environment")) ? (path, png) -> shots.putIfAbsent(path, png) : null);
+            if (db.stopped()) {
+                finish(id, "STOPPED", "緊急停止しました", null);
+                return;
+            }
+            progress(id, "判定");
+            Set<Kind> kinds = EnumSet.noneOf(Kind.class);
+            for (Kind kind : Kind.values()) {
+                if (config.has(kind.name().toLowerCase())) {
+                    kinds.add(kind);
+                }
+            }
+            Integer before = coverage(target);
+            Evaluator.Evaluation evaluation = evaluator.evaluate(target, kinds, results);
+            // 画面キャプチャは、対象ごとに最新の1回分だけ残す
+            db.update("DELETE FROM screenshot WHERE run_id IN (SELECT id FROM run WHERE target = ?)", target);
+            shots.forEach((path, png) -> db.update("INSERT INTO screenshot (run_id, path, png) VALUES (?, ?, ?)",
+                    evaluation.run(), path, png));
+            finish(id, "DONE", null, evaluation.run());
+            notifyOf(target, evaluation, before, results);
+        } catch (IOException | SQLException | RuntimeException e) {
+            boolean stopped = db.stopped();
+            // 例外の文は画面に出るので、長さを限る
+            String message = String.valueOf(e.getMessage());
+            finish(id, stopped ? "STOPPED" : "FAILED",
+                    stopped ? "緊急停止しました" : message.substring(0, Math.min(300, message.length())), null);
+            if (!stopped) {
+                notify(target, target + ": 実行に失敗しました", null);
+            }
+        } finally {
+            running = false;
+            Thread.interrupted();
+        }
+    }
+
+    private void finish(long id, String status, String message, Long run) {
+        Thread.interrupted();
+        db.update("UPDATE job SET status = ?, message = ?, run_id = ?, stage = NULL, finished_at = now() "
+                + "WHERE id = ?", status, message, run, id);
+    }
+
+    /** 緊急停止。待っている実行を取り消し、動いている診断を止める。 */
+    public void stop() {
+        db.update("UPDATE job SET status = 'STOPPED', message = '緊急停止しました', finished_at = now() "
+                + "WHERE status = 'QUEUED'");
+        Thread thread = worker;
+        if (thread != null && running) {
+            thread.interrupt();
+        }
+    }
+
+    private void schedules(LocalDateTime now) {
+        for (Map<String, Object> s : db.query("SELECT id, target, weekday, time, last_date FROM schedule "
+                + "WHERE enabled")) {
+            Integer day = (Integer) s.get("weekday");
+            Cycle cycle = new Cycle(day == null ? null : DayOfWeek.of(day), LocalTime.parse((String) s.get("time")));
+            String last = (String) s.get("last_date");
+            Cycle.State state = cycle.state(now, last == null ? null : LocalDate.parse(last));
+            if (state == Cycle.State.WAIT) {
+                continue;
+            }
+            db.update("UPDATE schedule SET last_date = ? WHERE id = ?", Date.valueOf(now.toLocalDate()), s.get("id"));
+            String target = (String) s.get("target");
+            if (state == Cycle.State.DUE) {
+                db.update("INSERT INTO job (target, requested_by, status) SELECT ?, '定期実行', 'QUEUED' "
+                        + "WHERE NOT EXISTS (SELECT 1 FROM job WHERE target = ? AND status IN ('QUEUED', 'RUNNING'))",
+                        target, target);
+            } else if (last != null) {
+                notify(target, target + ": 定期実行を見送りました", null);
+            }
+        }
+    }
+
+    private Integer coverage(String target) {
+        Map<String, Object> row = db.first("SELECT results FROM run WHERE target = ? ORDER BY id DESC LIMIT 1", target);
+        if (row == null) {
+            return null;
+        }
+        for (JsonNode result : Db.tree(row.get("results"))) {
+            JsonNode c = result.path("coverage");
+            if (c.path("total").asInt() > 0) {
+                return c.path("examined").asInt() * 100 / c.path("total").asInt();
+            }
+        }
+        return null;
+    }
+
+    /** 通知には件数とリンクだけを書く。 */
+    private void notifyOf(String target, Evaluator.Evaluation evaluation, Integer before, List<EngineResult> results) {
+        Verdict verdict = evaluation.saved().verdict();
+        Integer now = results.stream().map(EngineResult::coverage).filter(Objects::nonNull)
+                .filter(c -> c.total() > 0).map(c -> c.examined() * 100 / c.total()).findFirst().orElse(null);
+        boolean dropped = now != null && (now < 90 || before != null && before - now >= 5);
+        if (verdict.outcome() == Verdict.Outcome.PASS || verdict.outcome() == Verdict.Outcome.REFERENCE_OK) {
+            if (!dropped) {
+                return;
+            }
+        }
+        notify(target, target + ": " + verdict.outcome().label() + " 高 " + verdict.severityCounts().get("HIGH")
+                + " / 中 " + verdict.severityCounts().get("MEDIUM") + " / 低 " + verdict.severityCounts().get("LOW")
+                + (dropped ? " (調べた画面 " + now + "%)" : ""), evaluation.run());
+    }
+
+    public void notify(String target, String message, Long run) {
+        db.update("INSERT INTO notification (target, message, run_id) VALUES (?, ?, ?)", target, message, run);
+        webhook.filter(u -> !u.isBlank()).ifPresent(url -> send(url, "Yata " + message + " " + publicUrl
+                + (run == null ? "" : "/#runs/" + run)));
+    }
+
+    private void send(String url, String text) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(10))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(Db.JSON.writeValueAsString(Map.of("text", text))))
+                    .build();
+            try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()) {
+                int status = client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+                if (status >= 300) {
+                    LOG.warnf("通知を送れません (状態 %d)", status);
+                }
+            }
+        } catch (IOException | IllegalArgumentException e) {
+            // 送り先の URL には秘密が含まれるので、記録に出さない
+            LOG.warn("通知を送れません: " + e.getClass().getSimpleName());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+    /** "> " で始まる通知は記録だけに足し、ほかは段階も変える。 */
+    private void progress(long job, String message) {
+        boolean detail = message.startsWith("> ");
+        String line = LocalTime.now().truncatedTo(ChronoUnit.SECONDS).format(DateTimeFormatter.ofPattern("HH:mm:ss"))
+                + " " + (detail ? message.substring(2) : message + " を開始");
+        // 長くなりすぎないように、新しい方の 40,000 字だけを残す
+        db.update("UPDATE job SET log = right(log || ?, 40000), stage = COALESCE(?, stage) WHERE id = ?", line + "\n",
+                detail ? null : message, job);
+    }
+}

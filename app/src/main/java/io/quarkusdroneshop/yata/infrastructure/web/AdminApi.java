@@ -1,0 +1,293 @@
+package io.quarkusdroneshop.yata.infrastructure.web;
+
+import io.quarkusdroneshop.yata.infrastructure.engine.ApiProbe;
+import io.quarkusdroneshop.yata.infrastructure.engine.AuthzProbe;
+import io.quarkusdroneshop.yata.infrastructure.data.Db;
+import io.quarkusdroneshop.yata.infrastructure.run.JobRunner;
+import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.PUT;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+
+/** 管理者だけの操作: 状態、承認、操作の記録、担当サイト、通知先。 */
+@Path("/api/admin")
+@Produces(MediaType.APPLICATION_JSON)
+@Consumes(MediaType.APPLICATION_JSON)
+public class AdminApi {
+
+    public record Stop(boolean stopped) {}
+
+    public record Site(String username, String site) {}
+
+    public record Decision(boolean approve) {}
+
+    private final Db db;
+    private final Caller caller;
+    private final JobRunner jobs;
+
+    @ConfigProperty(name = "yata.mode")
+    String mode;
+    @ConfigProperty(name = "yata.zap.image")
+    String zapImage;
+    @ConfigProperty(name = "yata.webhook-url")
+    Optional<String> webhook;
+
+    @jakarta.inject.Inject
+    LoginSwitch login;
+
+    AdminApi(Db db, Caller caller, JobRunner jobs) {
+        this.db = db;
+        this.caller = caller;
+        this.jobs = jobs;
+    }
+
+    @GET
+    @Path("/status")
+    public Map<String, Object> status() {
+        caller.admin();
+        Map<String, Object> status = new LinkedHashMap<>();
+        status.put("mode", mode);
+        status.put("stopped", db.stopped());
+        status.put("zapImage", zapImage);
+        status.put("webhook", webhook.filter(u -> !u.isBlank()).isPresent());
+        status.put("engines", db.query("SELECT DISTINCT ON (e->>'engine') e->>'engine' AS engine, "
+                + "e->>'engineVersion' AS version, e->>'feedDate' AS feed_date, e->>'startedAt' AS last_used "
+                + "FROM run, jsonb_array_elements(results) e ORDER BY e->>'engine', run.id DESC"));
+        status.put("jobs", db.query("SELECT status, count(*) AS count FROM job GROUP BY status ORDER BY status"));
+        return status;
+    }
+
+    @POST
+    @Path("/stop")
+    public void stop(Stop s) {
+        caller.admin();
+        db.update("INSERT INTO setting (key, value) VALUES ('emergency_stop', ?) "
+                + "ON CONFLICT (key) DO UPDATE SET value = excluded.value", String.valueOf(s.stopped()));
+        if (s.stopped()) {
+            jobs.stop();
+        }
+        db.audit(caller.name(), s.stopped() ? "緊急停止" : "緊急停止の解除", null, null);
+    }
+
+    @GET
+    @Path("/approvals")
+    public Map<String, Object> approvals() {
+        caller.admin();
+        return Map.of("targets", db.query("SELECT name, site, environment, config, requested_by, created_at "
+                + "FROM target WHERE status = 'PENDING' ORDER BY created_at"),
+                "exclusions", db.query("SELECT e.*, f.detail->>'summary' AS summary, f.detail->>'severity' AS severity, "
+                        + "f.detail->>'location' AS location FROM exclusion e LEFT JOIN LATERAL (SELECT detail FROM "
+                        + "finding WHERE target = e.target AND engine = e.engine AND fingerprint = e.fingerprint "
+                        + "LIMIT 1) f ON true WHERE e.status IN ('PENDING', 'APPROVED') ORDER BY e.id"));
+    }
+
+    /** 対象と、その結果、指摘、除外、予定を消す。同じ名前で登録し直しても、前の結果は見えない。操作の記録は残る。 */
+    @DELETE
+    @Path("/targets/{name}")
+    public void delete(@PathParam("name") String name) {
+        caller.admin();
+        if (db.first("SELECT 1 AS x FROM job WHERE target = ? AND status IN ('QUEUED', 'RUNNING') LIMIT 1", name) != null) {
+            throw new BadRequestException("この対象は、実行を待っているか実行中です");
+        }
+        if (db.first("SELECT 1 AS x FROM target WHERE name = ?", name) == null) {
+            throw new NotFoundException();
+        }
+        // 外部キーの順に消す
+        for (String table : new String[] {"schedule", "job", "exclusion", "notification", "finding", "run"}) {
+            db.update("DELETE FROM " + table + " WHERE target = ?", name);
+        }
+        db.update("DELETE FROM target WHERE name = ?", name);
+        db.audit(caller.name(), "対象の削除", name, null);
+    }
+
+    public record Rename(String name) {}
+
+    /** 結果と予定を残したまま、対象の名前を変える。操作の記録と、作成済みのレポートの本文は変えない。 */
+    @PUT
+    @Path("/targets/{name}/name")
+    public void rename(@PathParam("name") String name, Rename body) {
+        caller.admin();
+        String to = body.name() == null ? "" : body.name().strip();
+        if (!to.matches("[a-z0-9][a-z0-9-]{0,62}")) {
+            throw new BadRequestException("名前は、英小文字、数字、- で63文字までです");
+        }
+        if (db.first("SELECT 1 AS x FROM job WHERE target = ? AND status IN ('QUEUED', 'RUNNING') LIMIT 1", name) != null) {
+            throw new BadRequestException("この対象は、実行を待っているか実行中です");
+        }
+        if (db.first("SELECT 1 AS x FROM target WHERE name = ?", name) == null) {
+            throw new NotFoundException();
+        }
+        if (db.first("SELECT 1 AS x FROM target WHERE name = ?", to) != null) {
+            throw new BadRequestException("その名前の対象はすでにあります");
+        }
+        // 外部キーは文の終わりに確かめられるので、1つの文でまとめて変える
+        StringBuilder sql = new StringBuilder("WITH t AS (UPDATE target SET name = ? WHERE name = ?)");
+        List<Object> values = new ArrayList<>(List.of(to, name));
+        for (String table : new String[] {"run", "finding", "exclusion", "notification", "schedule", "job"}) {
+            sql.append(", ").append(table).append("_renamed AS (UPDATE ").append(table)
+                    .append(" SET target = ? WHERE target = ?)");
+            values.add(to);
+            values.add(name);
+        }
+        db.query(sql.append(" SELECT 1 AS x").toString(), values.toArray());
+        db.audit(caller.name(), "対象の名前の変更", to, "変更前: " + name);
+    }
+
+    public record Screenshots(boolean on) {}
+
+    /** 画面キャプチャを撮るかの切り替え。画面の値が写るので、検証環境だけ。やめると、残っている画像も消す。 */
+    @PUT
+    @Path("/targets/{name}/screenshots")
+    public void screenshots(@PathParam("name") String name, Screenshots body) {
+        caller.admin();
+        if (db.update("UPDATE target SET config = jsonb_set(config, '{web,screenshots}', to_jsonb(?::boolean)) "
+                + "WHERE name = ? AND config->'web' IS NOT NULL AND (environment = '検証' OR NOT ?::boolean)",
+                Boolean.toString(body.on()), name, Boolean.toString(body.on())) == 0) {
+            throw new BadRequestException("画面キャプチャは、画面の診断をする検証環境の対象だけで撮れます");
+        }
+        if (!body.on()) {
+            db.update("DELETE FROM screenshot WHERE run_id IN (SELECT id FROM run WHERE target = ?)", name);
+        }
+        db.audit(caller.name(), body.on() ? "画面キャプチャを有効にした" : "画面キャプチャをやめた", name, null);
+    }
+
+    @PUT
+    @Path("/authz/{name}")
+    public void plan(@PathParam("name") String name, Map<String, Object> body) {
+        caller.admin();
+        caller.target(name);
+        try {
+            AuthzProbe.Plan plan = Db.JSON.convertValue(body, AuthzProbe.Plan.class);
+            AuthzProbe.validate(plan);
+            // 期待値を変えたら、前の結果は消す
+            db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    "authz:" + name, Db.tree(Map.of("plan", plan)).toString());
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+        db.audit(caller.name(), "期待する権限の保存", name, null);
+    }
+
+    @PUT
+    @Path("/apitest/{name}")
+    public void apiPlan(@PathParam("name") String name, Map<String, Object> body) {
+        caller.admin();
+        caller.target(name);
+        try {
+            ApiProbe.validate(Db.JSON.convertValue(body, ApiProbe.Plan.class));
+            // 呼ぶ API や期待値を変えたら、前の結果は消す
+            db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    "apitest:" + name, Db.tree(Map.of("plan", body)).toString());
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+        db.audit(caller.name(), "試験する API の保存", name, null);
+    }
+
+    public record LoginSetting(boolean off) {}
+
+    @GET
+    @Path("/login")
+    public Map<String, Object> loginSetting() {
+        caller.admin();
+        return Map.of("available", login.available(), "off", caller.loginOff());
+    }
+
+    /** 手元の開発でだけ使える。 */
+    @POST
+    @Path("/login")
+    public void loginSetting(LoginSetting setting) {
+        caller.admin();
+        if (setting.off() && !login.available()) {
+            throw new BadRequestException("ログインを外せるのは、手元モードで 127.0.0.1 だけで動かしているときです");
+        }
+        db.audit(caller.name(), setting.off() ? "ログインを外した" : "ログインを有効にした", null, null);
+        login.set(setting.off());
+    }
+
+    @POST
+    @Path("/targets/{name}")
+    public void target(@PathParam("name") String name, Decision d) {
+        caller.admin();
+        if (db.update("UPDATE target SET status = ?, approved_by = ? WHERE name = ? AND status = 'PENDING'",
+                d.approve() ? "ACTIVE" : "REJECTED", caller.name(), name) == 0) {
+            throw new NotFoundException();
+        }
+        db.audit(caller.name(), d.approve() ? "対象の承認" : "対象の却下", name, null);
+    }
+
+    /** 管理者が1人の間は自己承認を許し、記録とレポートに残す。 */
+    @POST
+    @Path("/exclusions/{id}")
+    public void exclusion(@PathParam("id") long id, Decision d) {
+        caller.admin();
+        Map<String, Object> row = db.first("UPDATE exclusion SET status = ?, approved_by = ?, "
+                + "self_approved = (requested_by = ?) WHERE id = ? AND status IN ('PENDING', 'APPROVED') "
+                + "RETURNING target, self_approved", d.approve() ? "APPROVED" : "REJECTED", caller.name(),
+                caller.name(), id);
+        if (row == null) {
+            throw new NotFoundException();
+        }
+        db.audit(caller.name(), d.approve() ? "除外の承認" : "除外の却下・取り消し", (String) row.get("target"),
+                "除外 " + id + (Boolean.TRUE.equals(row.get("self_approved")) ? " (自己承認)" : ""));
+    }
+
+    @GET
+    @Path("/audit")
+    public List<Map<String, Object>> audit() {
+        caller.admin();
+        return db.query("SELECT * FROM audit_log ORDER BY id DESC LIMIT 500");
+    }
+
+    @GET
+    @Path("/sites")
+    public List<Map<String, Object>> sites() {
+        caller.admin();
+        return db.query("SELECT username, site FROM user_site ORDER BY username, site");
+    }
+
+    @POST
+    @Path("/sites")
+    public void addSite(Site s) {
+        caller.admin();
+        if (s.username() == null || s.username().isBlank() || s.site() == null || s.site().isBlank()) {
+            throw new BadRequestException("利用者名とサイトが必要です");
+        }
+        db.update("INSERT INTO user_site (username, site) VALUES (?, ?) ON CONFLICT DO NOTHING", s.username(),
+                s.site());
+        db.audit(caller.name(), "担当サイトの追加", null, s.username() + " " + s.site());
+    }
+
+    @DELETE
+    @Path("/sites/{username}/{site}")
+    public void removeSite(@PathParam("username") String username, @PathParam("site") String site) {
+        caller.admin();
+        db.update("DELETE FROM user_site WHERE username = ? AND site = ?", username, site);
+        db.audit(caller.name(), "担当サイトの削除", null, username + " " + site);
+    }
+
+    @POST
+    @Path("/notify-test")
+    public void notifyTest() {
+        caller.admin();
+        Map<String, Object> target = db.first("SELECT name FROM target ORDER BY name LIMIT 1");
+        if (target == null) {
+            throw new BadRequestException("対象がありません");
+        }
+        jobs.notify((String) target.get("name"), "通知の確認です", null);
+        db.audit(caller.name(), "通知の確認", null, null);
+    }
+}
