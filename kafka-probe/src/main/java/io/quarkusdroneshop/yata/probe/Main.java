@@ -20,7 +20,11 @@ public final class Main {
 
     private Main() {}
 
-    public static void main(String[] args) throws IOException {
+    public static void main(String[] args) throws Exception {
+        if (args.length == 3 && args[0].equals("--acls")) {
+            Files.writeString(Path.of(args[2]), AclDump.json(Config.load(Path.of(args[1]), System::getenv)));
+            return;
+        }
         if (args.length < 1 || args.length > 2) {
             System.err.println("使い方: yata-kafka-probe 設定.json [結果.json]");
             System.exit(64);

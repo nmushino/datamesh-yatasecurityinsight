@@ -236,6 +236,8 @@ for variant in "${@:-$default}"; do
     if [[ $OAUTH == 1 ]]; then
       tokens=$(python3 -I deploy/local/keycloak.py "$PASS"); eval "$tokens"
     fi
+    # 画面で作った設定などを試す場合は、ファイルを差し替える
+    if [[ -n ${PROBE_CONFIG:-} ]]; then cp "$PROBE_CONFIG" "$WORK/probe.json"; fi
     code=0
     YATA_PASSWORD=$PASS java -cp "$CP" io.quarkusdroneshop.yata.probe.Main "$WORK/probe.json" "$WORK/result-$v.json" || code=$?
     if judge "$v" "$WORK/result-$v.json"; then

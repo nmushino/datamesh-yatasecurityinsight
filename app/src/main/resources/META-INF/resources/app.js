@@ -391,6 +391,7 @@ const pages = {
       field('イメージ', 'image', { placeholder: 'registry.example/app@sha256:…' }),
       field('署名の公開鍵のファイル名', 'publicKey'),
       field('Kafka の試験の設定ファイル名', 'kafka'),
+      h('p', {}, link('#kafka-config', 'Kafka の設定ファイルを画面で作る')),
       h('label', {}, 'MCP サーバの試験の設定 (JSON。検証環境だけ)', h('textarea', { name: 'mcp', rows: 5,
         placeholder: '{"baseUrl":"https://mcp.example","path":"/mcp","roles":[{"name":"一般","tokenEnv":"YATA_SECRET_…"}],"tools":[{"name":"search","allow":["一般"]}]}' })),
       h('label', {}, 'Postgres の試験の設定 (JSON。検証環境だけ)', h('textarea', { name: 'postgres', rows: 5,
@@ -435,6 +436,9 @@ const pages = {
         await render();
       }, t.config.web.screenshots ? 'danger' : 'primary'))),
     me.admin && t.status === 'ACTIVE' && checkCard(t),
+    me.admin && t.status === 'ACTIVE' && t.environment === '検証' && t.config.kafka && aclCard(t),
+    me.admin && t.status === 'ACTIVE' && t.environment === '検証' && (t.config.postgres || t.config.iceberg)
+      && revocationCard(t),
     t.config.postgres && card('権限の設定', h('p', { class: 'muted' }, '役割ごとに読んでよい表を決めて、診断の期待値にします。'),
       h('p', {}, link('#permissions/' + t.name, '権限の表を開く'))),
     me.admin && card('対象の名前を変える', form([field('新しい名前 (英小文字、数字、-)', 'name', { value: t.name, maxlength: '63' })],
@@ -443,7 +447,10 @@ const pages = {
   },
 
   async progress() {
-    const jobs = (await api('/jobs')).filter(j => j.status === 'RUNNING' || j.status === 'QUEUED').sort((a, b) => a.id - b.id);
+    const all = await api('/jobs');
+    const jobs = all.filter(j => j.status === 'RUNNING' || j.status === 'QUEUED').sort((a, b) => a.id - b.id);
+    // すぐ終わる診断は実行中の表示に残らないので、10分以内に終わった分も出す
+    const recent = all.filter(j => j.finished_at && Date.now() - new Date(j.finished_at) < 600000).slice(0, 5);
     if (jobs.length) timer = setTimeout(render, 1000);
     let free = Date.now();   // 次の依頼が始められる時刻の目安 (実行は1件ずつ)
     const cards = jobs.map(j => {
@@ -475,7 +482,11 @@ const pages = {
     // 流れる画面は、いつも最新の行を見せる
     setTimeout(() => document.querySelectorAll('.console').forEach(c => { c.scrollTop = c.scrollHeight; }));
     return [title('診断状況', h('a', { href: '#results' }, '終わった診断は診断レポート')),
-      cards.length ? cards : card(null, h('p', { class: 'muted' }, '診断中のものはありません'))];
+      cards.length ? cards : card(null, h('p', { class: 'muted' }, '診断中のものはありません')),
+      recent.length > 0 && card('直前に終わった診断', table(['対象', '終了', '状態', '結果'], recent.map(j => [
+        link('#target/' + j.target, j.target), time(j.finished_at),
+        j.status === 'DONE' ? '完了' : j.status === 'STOPPED' ? '停止' : `失敗: ${j.message || ''}`,
+        j.run_id ? link('#runs/' + j.run_id, 'レポートを開く') : '-'])))];
   },
 
   async results() {

@@ -1,0 +1,27 @@
+# 未確認: クラスタでは動かしていない。gate.sh を ConfigMap yata-gate に入れて使う
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: yata-gate
+spec:
+  params:
+    - name: url
+    - name: target
+  volumes:
+    - name: script
+      configMap:
+        name: yata-gate
+  steps:
+    - name: gate
+      image: registry.access.redhat.com/ubi9/python-312:latest
+      volumeMounts:
+        - name: script
+          mountPath: /scripts
+      env:
+        - name: YATA_URL
+          value: $(params.url)
+        - name: TARGET
+          value: $(params.target)
+      script: |
+        #!/bin/sh
+        exec bash /scripts/gate.sh "$TARGET"

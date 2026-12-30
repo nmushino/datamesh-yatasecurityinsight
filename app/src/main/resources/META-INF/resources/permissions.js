@@ -50,6 +50,11 @@ pages.permissions = async name => {
               onchange: e => { row.undecided = e.target.checked; draw(); } }),
             ...roles.map(role => cell(row, role))]), rows.length ? '違う行はありません' : '表がありません。対象から読み込んでください。'),
         chosen && h('p', { class: 'muted' }, `全部で ${rows.length} 表、表示していない ${rows.length - shown.length} 表は基本のとおりです。`)),
+      me.admin && chosen && card('文章から下書き (手元の AI)',
+        h('p', { class: 'muted' }, '役割の名前、表の名前、文章だけを手元のモデルに渡します。結果は確定するまで使いません。内容を確かめてください。'),
+        h('textarea', { rows: 3, 'aria-label': '文章', placeholder: '注文の表は一般も読める。顧客の表は管理者だけ。',
+          oninput: e => { sentence = e.target.value; } }, sentence),
+        h('div', { class: 'actions' }, h('button', { type: 'button', onclick: act(suggest, false) }, '下書きを作る'))),
       h('p', { class: open ? 'warn' : 'muted' }, open ? `未定の ${open} 表は、診断で「調べていない」になります。` : '未定の表はありません。'),
       me.admin && h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'primary', onclick: act(() =>
@@ -61,6 +66,17 @@ pages.permissions = async name => {
 
   const matrix = () => ({ roles: roles.map(r => ({ name: r.name, base: r.base || null })),
     rows: rows.map(r => ({ name: r.name, pii: r.pii, undecided: r.undecided, perms: r.perms })) });
+
+  let sentence = '';
+  async function suggest() {
+    say(translated('下書きを作っています'));
+    const found = await api(`/permissions/${encodeURIComponent(name)}/suggest`, 'POST',
+      { text: sentence, tables: rows.map(r => r.name) });
+    for (const f of found) Object.assign(rows.find(r => r.name === f.name), { perms: f.perms, undecided: false });
+    all = true;
+    say(translated(`${found.length} 表の下書きを入れました`));
+    draw();
+  }
 
   // * を含む名前は、後から増える表にも当てはまる
   function addPattern() {

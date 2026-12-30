@@ -12,6 +12,22 @@ public final class KafkaProbe {
 
     private KafkaProbe() {}
 
+    /** トピックと ACL の一覧 (JSON)。読むだけ。 */
+    public static String acls(String classpath, Path config) throws IOException {
+        Path out = Files.createTempFile("yata-acls", ".json");
+        try {
+            var output = Commands.run(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                    "-cp", classpath, "io.quarkusdroneshop.yata.probe.Main", "--acls", config.toString(),
+                    out.toString()));
+            if (Files.size(out) == 0) {
+                throw new IOException("ACL を読めません (終了コード " + output.exitCode() + ")");
+            }
+            return Files.readString(out);
+        } finally {
+            Files.deleteIfExists(out);
+        }
+    }
+
     public static EngineResult run(String classpath, Path config) throws IOException {
         Path out = Files.createTempFile("yata-kafka", ".json");
         try {

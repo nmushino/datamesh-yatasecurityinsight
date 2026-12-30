@@ -91,6 +91,56 @@ const Logic = (() => {
     return { origin, screens: [...screens], apis: [...apis], excludes: [...excludes] };
   }
 
-  return { detection, definedApis, recorded, compare, advice, reach, fromHar };
+  // 画面の入力から、Kafka の試験の設定を作る。秘密の値は ${env:名前} だけ
+  function kafkaConfig(v) {
+    const envName = n => {
+      if (!/^YATA_SECRET_[A-Z0-9_]+$/.test(n)) throw new Error(`環境変数の名前は YATA_SECRET_ で始めます: ${n}`);
+      return '${env:' + n + '}';
+    };
+    const file = f => {
+      if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(f) || f.includes('..')) throw new Error(`ファイル名が不正です: ${f}`);
+      return '${dir}/' + f;
+    };
+    const client = (name, key) => {
+      if (/["\\\n]/.test(name)) throw new Error(`利用者名が不正です: ${name}`);
+      return { principal: name, bootstrap: v.bootstrap, properties: v.type === 'scram' ? {
+        'security.protocol': 'SASL_SSL', 'sasl.mechanism': 'SCRAM-SHA-512',
+        'sasl.jaas.config': 'org.apache.kafka.common.security.scram.ScramLoginModule required username="' + name
+          + '" password="' + envName(key) + '";' } : {
+        'security.protocol': 'SSL', 'ssl.keystore.location': file(key), 'ssl.keystore.password': envName(v.passwordEnv) } };
+    };
+    const method = { name: v.type, type: v.type, allowed: client(v.allowed, v.allowedKey),
+      denied: client(v.denied, v.deniedKey), invalid: client(v.invalid, v.invalidKey) };
+    if (v.revoked) method.revoked = client(v.revoked, v.revokedKey);
+    if (v.expired) method.expired = client(v.expired, v.expiredKey);
+    return { mode: 'local', truststore: { 'ssl.truststore.location': file(v.truststore),
+      'ssl.truststore.password': envName(v.passwordEnv) }, listeners: [v.bootstrap], admin: client(v.admin, v.adminKey),
+    topics: v.topics.split(',').map(t => t.trim()).filter(Boolean), methods: [method],
+    stances: v.stance ? [{ name: v.stance, client: client(v.stance, v.stanceKey) }] : [],
+    schema: v.schemaUrl ? { registryUrl: v.schemaUrl, subject: v.schemaSubject, incompatibleSchemaFile: file(v.schemaFile),
+      schemaType: null } : null };
+  }
+  // 役割ごとに、各場所で読めるかを並べる。読める場所と読めない場所がある役割は、食い違い
+  function dataPath(places, reach) {
+    const cell = (place, role) => (reach[place.target] || [])
+      .find(c => c.resource === place.resource && c.role === role);
+    const roles = [...new Set(places.flatMap(p => (reach[p.target] || [])
+      .filter(c => c.resource === p.resource).map(c => c.role)))];
+    const rows = roles.map(role => ({ role, read: places.map(p => { const c = cell(p, role); return c ? c.read : null; }) }));
+    return { rows, mismatch: rows.filter(r => r.read.includes(true) && r.read.includes(false)).map(r => r.role) };
+  }
+  function parsePaths(text) {
+    return text.split('\n').map(l => l.trim()).filter(Boolean).map(line => {
+      const i = line.indexOf(':');
+      const places = line.slice(i + 1).split(',').map(x => x.trim()).filter(Boolean).map(x => {
+        const slash = x.indexOf('/');
+        return { target: x.slice(0, slash), resource: x.slice(slash + 1) };
+      });
+      if (i < 1 || !places.length || places.some(p => !p.target || !p.resource)) throw new Error(`行が読めません: ${line}`);
+      return { name: line.slice(0, i).trim(), places };
+    });
+  }
+
+  return { detection, definedApis, recorded, compare, advice, reach, fromHar, kafkaConfig, dataPath, parsePaths };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;

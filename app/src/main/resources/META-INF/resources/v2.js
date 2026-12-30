@@ -1,7 +1,7 @@
 'use strict';
 // 第2版の画面: ダッシュボードと試験 (権限の比較、個人情報の到達、検知、OpenAPI との照合)
 const testTabs = tab => h('div', { class: 'tabs' }, [['authz', '権限の比較'], ['api', 'API の試験'], ['reach', '個人情報の到達試験 (Kafka・Postgres・Iceberg)'],
-  ['detection', '検知の試験'], ['openapi', 'OpenAPI との照合'], ['impact', '影響シミュレーション']].map(([k, t]) =>
+  ['detection', '検知の試験'], ['openapi', 'OpenAPI との照合'], ['paths', 'データの経路'], ['impact', '影響シミュレーション']].map(([k, t]) =>
   h('a', { href: '#tests/' + k, class: k === tab ? 'on' : null, 'aria-current': k === tab ? 'page' : null }, t)));
 
 pages.dashboard = async () => {

@@ -58,14 +58,22 @@ public class Advisor {
     }
 
     public String advise(List<Map<String, Object>> findings) {
+        try {
+            return chat(SYSTEM, "指摘一覧 (JSON):\n" + Db.JSON.writeValueAsString(findings));
+        } catch (IOException e) {
+            throw new IllegalStateException("指摘を渡せません");
+        }
+    }
+
+    /** 手元のモデルに1回だけ聞く。 */
+    public String chat(String system, String user) {
         String name = model().orElseThrow(() -> new IllegalStateException("AI のモデルが設定されていません (YATA_AI_MODEL)"));
         if (!one.tryAcquire()) {
             throw new IllegalStateException("別の評価を作っています。少し待ってください");
         }
         try {
             Map<String, Object> body = Map.of("model", name, "stream", false, "temperature", 0.2, "messages", List.of(
-                    Map.of("role", "system", "content", SYSTEM),
-                    Map.of("role", "user", "content", "指摘一覧 (JSON):\n" + Db.JSON.writeValueAsString(findings))));
+                    Map.of("role", "system", "content", system), Map.of("role", "user", "content", user)));
             HttpResponse<String> response = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY)
                     .connectTimeout(Duration.ofSeconds(5)).build().send(HttpRequest.newBuilder(local(url))
                             .timeout(Duration.ofMinutes(5)).header("Content-Type", "application/json")

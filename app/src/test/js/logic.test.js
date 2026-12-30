@@ -67,3 +67,19 @@ test('HAR から画面と API: ほかのオリジン、クエリ、ログアウ�
     e('https://other.test/x', 'text/html')] } });
   assert.deepStrictEqual([r.screens, r.apis, r.excludes], [['/orders'], ['GET /api/orders/{id}'], ['/logout']]);
 });
+
+test('Kafka の設定: 秘密の値は入れず、名前の形を確かめる', () => {
+  const v = { type: 'mtls', bootstrap: 'k:1', topics: 'a, b', truststore: 'certs/t.p12', passwordEnv: 'YATA_SECRET_P',
+    admin: 'admin', adminKey: 'certs/a.p12', allowed: 'x', allowedKey: 'certs/x.p12', denied: 'y', deniedKey: 'certs/y.p12',
+    invalid: 'x', invalidKey: 'certs/i.p12' };
+  const c = Logic.kafkaConfig(v);
+  assert.deepStrictEqual([c.topics, c.admin.properties['ssl.keystore.password']], [['a', 'b'], '${env:YATA_SECRET_P}']);
+  assert.throws(() => Logic.kafkaConfig({ ...v, passwordEnv: 'password123' }));
+  assert.throws(() => Logic.kafkaConfig({ ...v, adminKey: '../x' }));
+});
+test('データの経路: 場所で読める、読めないが分かれる役割を出す', () => {
+  const places = Logic.parsePaths('顧客: a/t1, b/t2')[0].places;
+  const r = Logic.dataPath(places, { a: [{ resource: 't1', role: '一般', read: false }],
+    b: [{ resource: 't2', role: '一般', read: true }] });
+  assert.deepStrictEqual(r.mismatch, ['一般']);
+});
