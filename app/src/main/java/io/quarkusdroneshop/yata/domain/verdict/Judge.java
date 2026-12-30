@@ -20,7 +20,7 @@ import java.util.Set;
 /** 合否の判定 (docs/design.md の5章)。通信も DB も使わない。同じ入力なら同じ結果になる。 */
 public final class Judge {
 
-    public static final String POLICY_VERSION = "2026-12-31.4";
+    public static final String POLICY_VERSION = "2026-12-31.5";
 
     private static final int MIN_COVERAGE_PERCENT = 90;
     /** 脆弱性情報とルールの日付を確かめるエンジンと、許す古さ。 */

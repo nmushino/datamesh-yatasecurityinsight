@@ -6,6 +6,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.function.Function;
+import org.apache.kafka.common.KafkaFuture;
+import org.apache.kafka.common.acl.AclBindingFilter;
 import java.util.regex.Pattern;
 import org.apache.kafka.clients.admin.AlterConfigOp;
 import org.apache.kafka.clients.admin.AlterConfigsOptions;
@@ -147,6 +150,26 @@ final class Clients {
             }
             return new Attempt(Verdict.ALLOWED, records, matches, null);
         } catch (RuntimeException e) {
+            return failure(e);
+        }
+    }
+
+    Attempt describe(Config.Client client, String topic) {
+        return call(client, admin -> admin.describeTopics(List.of(topic)).allTopicNames());
+    }
+
+    Attempt acls(Config.Client client) {
+        return call(client, admin -> admin.describeAcls(AclBindingFilter.ANY).values());
+    }
+
+    private Attempt call(Config.Client client, Function<Admin, KafkaFuture<?>> request) {
+        try (Admin admin = admin(client)) {
+            request.apply(admin).get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+            return new Attempt(Verdict.ALLOWED, 0, 0, null);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return failure(e);
+        } catch (ExecutionException | TimeoutException | RuntimeException e) {
             return failure(e);
         }
     }

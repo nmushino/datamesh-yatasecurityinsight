@@ -13,6 +13,8 @@ import org.apache.kafka.common.acl.AccessControlEntry;
 import org.apache.kafka.common.acl.AclBinding;
 import org.apache.kafka.common.acl.AclOperation;
 import org.apache.kafka.common.acl.AclPermissionType;
+import org.apache.kafka.common.quota.ClientQuotaAlteration;
+import org.apache.kafka.common.quota.ClientQuotaEntity;
 import org.apache.kafka.common.resource.PatternType;
 import org.apache.kafka.common.resource.ResourcePattern;
 import org.apache.kafka.common.resource.ResourceType;
@@ -78,6 +80,17 @@ public final class LocalSetup {
                     acls.add(allow(user, ResourceType.CLUSTER, "kafka-cluster", AclOperation.CREATE));
                     acls.add(allow(user, ResourceType.TOPIC, "yata-orders", AclOperation.ALTER_CONFIGS));
                 }
+            }
+            // weak-config は、アプリの利用者にクラスタの参照を許し、流量の上限を設定しない状態
+            if (variant.equals("weak-config")) {
+                for (String user : List.of("User:app-allowed", "User:CN=app-allowed")) {
+                    acls.add(allow(user, ResourceType.CLUSTER, "kafka-cluster", AclOperation.DESCRIBE));
+                }
+            } else {
+                admin.alterClientQuotas(List.of(new ClientQuotaAlteration(
+                        new ClientQuotaEntity(java.util.Collections.singletonMap(ClientQuotaEntity.USER, null)),
+                        List.of(new ClientQuotaAlteration.Op("producer_byte_rate", 10_000_000.0))))).all()
+                        .get(30, TimeUnit.SECONDS);
             }
             admin.createAcls(acls).all().get(30, TimeUnit.SECONDS);
         }

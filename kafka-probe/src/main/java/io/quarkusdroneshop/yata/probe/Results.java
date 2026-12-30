@@ -16,7 +16,9 @@ final class Results {
     static final List<String> CHECK_IDS = List.of("KAFKA-AUTH-NONE", "KAFKA-AUTH-BAD", "KAFKA-AUTH-EXPIRED",
             "KAFKA-AUTH-REVOKED", "KAFKA-AUTHZ-READ", "KAFKA-AUTHZ-WRITE", "KAFKA-AUTHZ-WIDE", "KAFKA-TLS",
             "KAFKA-SCHEMA", "KAFKA-PII-REACH",
-            "KAFKA-AUTHZ-GROUP", "KAFKA-AUTHZ-CREATE", "KAFKA-AUTHZ-ALTER");
+            "KAFKA-AUTHZ-GROUP", "KAFKA-AUTHZ-CREATE", "KAFKA-AUTHZ-ALTER",
+            "KAFKA-AUTHZ-DEFAULT", "KAFKA-AUTHZ-CLUSTER", "KAFKA-CFG-TLS-VERSION", "KAFKA-CFG-HOSTNAME",
+            "KAFKA-CFG-AUTO-CREATE", "KAFKA-QUOTA");
 
     private record Outcome(Status status, String reason) {}
 

@@ -75,6 +75,10 @@ $n.oauthbearer.sasl.oauthbearer.expected.issuer=$realm
 $n.oauthbearer.sasl.oauthbearer.expected.audience=account
 $n.oauthbearer.sasl.oauthbearer.sub.claim.name=preferred_username"
   fi
+  # weak-config と default-allow は、ブローカーの設定にミスを入れる
+  local autocreate=false weak_props=""
+  if [[ $1 == weak-config ]]; then autocreate=true; weak_props="ssl.endpoint.identification.algorithm="; fi
+  if [[ $1 == default-allow ]]; then weak_props="allow.everyone.if.no.acl.found=true"; fi
   cat > "$WORK/server.properties" <<PROPS
 node.id=1
 process.roles=broker,controller
@@ -95,7 +99,8 @@ listener.name.scram.sasl.enabled.mechanisms=SCRAM-SHA-512
 listener.name.scram.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required;
 authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
 super.users=User:CN=broker;User:CN=admin
-auto.create.topics.enable=false
+auto.create.topics.enable=$autocreate
+$weak_props
 # コンテナの時計が手元より遅れていても、書き込めるようにする (Mac のスリープ後に起きる)
 log.message.timestamp.after.max.ms=86400000
 offsets.topic.replication.factor=1
@@ -201,10 +206,15 @@ import json, sys
 expected = {"clean": [], "no-auth": ["KAFKA-AUTH-NONE", "KAFKA-TLS"],
             "read-all": ["KAFKA-AUTHZ-WIDE", "KAFKA-PII-REACH"], "dlq": ["KAFKA-PII-REACH"],
             "old-token": ["KAFKA-AUTH-REVOKED"],
-            "admin-open": ["KAFKA-AUTHZ-ALTER", "KAFKA-AUTHZ-CREATE", "KAFKA-AUTHZ-GROUP"]}[sys.argv[1]]
+            "admin-open": ["KAFKA-AUTHZ-ALTER", "KAFKA-AUTHZ-CREATE", "KAFKA-AUTHZ-GROUP"],
+            "weak-config": ["KAFKA-AUTHZ-CLUSTER", "KAFKA-CFG-AUTO-CREATE", "KAFKA-CFG-HOSTNAME", "KAFKA-QUOTA"],
+            "default-allow": ["KAFKA-AUTHZ-CLUSTER", "KAFKA-AUTHZ-CREATE", "KAFKA-AUTHZ-DEFAULT", "KAFKA-AUTHZ-GROUP"]}[sys.argv[1]]
 checks = json.load(open(sys.argv[2]))["checks"]
 failed = sorted(c["id"] for c in checks if c["status"] == "FAILED")
 untested = [c["id"] for c in checks if c["status"] in ("ERROR", "NOT_RUN")]
+# read-all は、すべてのトピックへの ACL があるので、ACL のないトピックの確認はできない
+if sys.argv[1] == "read-all":
+    untested.remove("KAFKA-AUTHZ-DEFAULT")
 sys.exit(0 if failed == sorted(expected) and not untested else 1)
 PY
 }
@@ -214,7 +224,7 @@ mvn -o -q -B package
 mkdir -p "$WORK"
 CP="kafka-probe/target/yata-kafka-probe-0.1.0-SNAPSHOT.jar:kafka-probe/target/dependency/*"
 failed=0
-default="clean no-auth read-all dlq admin-open"
+default="clean no-auth read-all dlq admin-open weak-config"
 [[ $OAUTH == 1 ]] && default="$default old-token"
 for variant in "${@:-$default}"; do
   for v in $variant; do

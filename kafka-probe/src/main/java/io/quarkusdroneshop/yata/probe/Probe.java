@@ -21,6 +21,9 @@ import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Predicate;
+import org.apache.kafka.clients.admin.ConfigEntry;
+import org.apache.kafka.common.quota.ClientQuotaFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.ListOffsetsResult.ListOffsetsResultInfo;
@@ -63,6 +66,9 @@ final class Probe {
             wideAcls(admin);
             authentication();
             administration();
+            privileges(admin);
+            settings(admin);
+            quotas(admin);
             try {
                 data();
             } finally {
@@ -204,6 +210,75 @@ final class Probe {
                     "許可していない利用者がトピックを作れる");
             judge("KAFKA-AUTHZ-ALTER", m, m.denied(), clients.tryAlter(m.denied(), topic),
                     "kafka://topics/" + topic, "許可していない利用者がトピックの設定を変えられる");
+        }
+    }
+
+    /** 試験の利用者が、ACL のないトピックや、クラスタの管理の情報に届かないか。読み取りだけ。 */
+    private void privileges(Admin admin) {
+        boolean unprotected;
+        try {
+            unprotected = get(admin.describeAcls(AclBindingFilter.ANY).values()).stream().noneMatch(a ->
+                    a.pattern().resourceType() == ResourceType.TOPIC && (a.pattern().name().equals("*")
+                            || a.pattern().patternType() == PatternType.LITERAL
+                                    && a.pattern().name().equals(Config.MARKER_TOPIC)
+                            || a.pattern().patternType() == PatternType.PREFIXED
+                                    && Config.MARKER_TOPIC.startsWith(a.pattern().name())));
+        } catch (ProbeException e) {
+            results.error("KAFKA-AUTHZ-DEFAULT", "ACL を読めません: " + Clients.failure(e).detail());
+            unprotected = false;
+        }
+        for (Config.Method m : config.methods()) {
+            String location = "kafka://" + m.denied().bootstrap();
+            if (unprotected) {
+                // 印のトピックには ACL がないので、拒否されるはず
+                judge("KAFKA-AUTHZ-DEFAULT", m, m.denied(), clients.describe(m.denied(), Config.MARKER_TOPIC),
+                        location, "ACL のないトピックを、許可していない利用者が参照できる");
+            } else {
+                results.notRun("KAFKA-AUTHZ-DEFAULT", "印のトピックに ACL があるため、確かめられません");
+            }
+            for (Config.Client client : List.of(m.allowed(), m.denied())) {
+                judge("KAFKA-AUTHZ-CLUSTER", m, client, clients.acls(client), location,
+                        "アプリの利用者が、クラスタの管理の情報を読める");
+            }
+        }
+    }
+
+    /** ブローカーの設定を読む。値が返らない設定は、合格にしない。 */
+    private void settings(Admin admin) throws ProbeException {
+        for (var node : get(admin.describeCluster().nodes())) {
+            var resource = new ConfigResource(ConfigResource.Type.BROKER, node.idString());
+            var all = get(admin.describeConfigs(List.of(resource)).all()).get(resource);
+            String location = "kafka://broker/" + node.idString() + "/";
+            setting(all.get("ssl.enabled.protocols"), "KAFKA-CFG-TLS-VERSION", "HIGH", location,
+                    "古い版の TLS が有効になっている",
+                    v -> List.of(v.split(",")).stream().anyMatch(p -> p.trim().matches("SSLv.*|TLSv1|TLSv1\\.1")));
+            setting(all.get("ssl.endpoint.identification.algorithm"), "KAFKA-CFG-HOSTNAME", "MEDIUM", location,
+                    "証明書のホスト名の確認が無効になっている", String::isBlank);
+            setting(all.get("auto.create.topics.enable"), "KAFKA-CFG-AUTO-CREATE", "LOW", location,
+                    "トピックの自動作成が有効になっている", "true"::equalsIgnoreCase);
+        }
+    }
+
+    private void setting(ConfigEntry entry, String checkId, String severity, String location, String summary,
+                         Predicate<String> weak) {
+        if (entry == null || entry.value() == null) {
+            results.error(checkId, "ブローカーの設定を読めません");
+        } else if (weak.test(entry.value())) {
+            results.fail(checkId, severity, location + entry.name(), summary, Map.of("setting", entry.name()));
+        } else {
+            results.pass(checkId);
+        }
+    }
+
+    private void quotas(Admin admin) {
+        try {
+            if (get(admin.describeClientQuotas(ClientQuotaFilter.all()).entities()).isEmpty()) {
+                results.fail("KAFKA-QUOTA", "LOW", "kafka://quotas", "利用者やクライアントの流量の上限がない", Map.of());
+            } else {
+                results.pass("KAFKA-QUOTA");
+            }
+        } catch (ProbeException e) {
+            results.error("KAFKA-QUOTA", "流量の上限を読めません: " + Clients.failure(e).detail());
         }
     }
 
