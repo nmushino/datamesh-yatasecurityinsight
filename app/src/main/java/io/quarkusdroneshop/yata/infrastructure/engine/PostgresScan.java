@@ -10,6 +10,9 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.regex.Pattern;
+import java.util.Comparator;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -39,10 +42,10 @@ public final class PostgresScan {
      * @param basis     期待値の出どころ (権限の表の版)。結果に残す
      */
     public record Config(String host, int port, String database, String sslmode, List<Role> roles,
-                         List<Table> tables, List<String> undecided, String basis) {
+                         List<Table> tables, List<String> undecided, String basis, List<Table> patterns) {
 
         public Config(String host, int port, String database, String sslmode, List<Role> roles, List<Table> tables) {
-            this(host, port, database, sslmode, roles, tables, null, null);
+            this(host, port, database, sslmode, roles, tables, null, null, null);
         }
     }
 
@@ -102,6 +105,20 @@ public final class PostgresScan {
                     existing.addAll(tables(c));
                 }
                 open.addAll(config.undecided());
+                if (config.patterns() != null) {
+                    Set<String> fixed = new TreeSet<>(listed);
+                    fixed.addAll(open);
+                    List<Table> added = expand(config.patterns(), existing, fixed);
+                    if (!added.isEmpty()) {
+                        List<Table> tables = new ArrayList<>(config.tables());
+                        tables.addAll(added);
+                        String basis = config.basis() + " (名前の型で当てはめた表: "
+                                + added.stream().map(Table::name).collect(Collectors.joining(", ")) + ")";
+                        config = new Config(config.host(), config.port(), config.database(), config.sslmode(),
+                                config.roles(), tables, config.undecided(), basis, config.patterns());
+                        added.forEach(t -> listed.add(t.name()));
+                    }
+                }
                 existing.stream().filter(t -> !listed.contains(t)).forEach(open::add);
             }
             List<Reach> reach = new ArrayList<>();
@@ -198,11 +215,37 @@ public final class PostgresScan {
             throws SQLException {
         try (Statement s = c.createStatement()) {
             for (String table : open) {
-                if (existing.contains(table)) {
+                if (existing.contains(table) && safe(table)) {
                     cells.add(new Reach(table, false, role.name(), null, null, readable(s, table), writable(s, table)));
                 }
             }
         }
+    }
+
+    /** SQL の文字列に入れてよい名前。対象の DB の表の名前は、信用しない。 */
+    private static boolean safe(String table) {
+        return table.matches("[a-z_][a-z0-9_]{0,62}\\.[a-z_][a-z0-9_]{0,62}");
+    }
+
+    /**
+     * 名前の型に当てはまる表を、期待値に足す。表ごとの指定と未定が優先。型が重なる場合は、固定の文字が多い方。
+     */
+    static List<Table> expand(List<Table> patterns, Set<String> existing, Set<String> fixed) {
+        List<Table> added = new ArrayList<>();
+        for (String name : existing) {
+            if (fixed.contains(name) || !safe(name)) {
+                continue;
+            }
+            patterns.stream().filter(p -> matches(p.name(), name))
+                    .max(Comparator.comparingInt((Table p) -> p.name().replace("*", "").length()))
+                    .ifPresent(p -> added.add(new Table(name, p.pii(), p.read(), p.write())));
+        }
+        return added;
+    }
+
+    private static boolean matches(String pattern, String name) {
+        return name.matches(Arrays.stream(pattern.split("\\*", -1)).map(Pattern::quote)
+                .collect(Collectors.joining(".*")));
     }
 
     private static boolean writable(Statement s, String table) throws SQLException {

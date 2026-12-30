@@ -35,13 +35,18 @@ public final class Permissions {
             return;
         }
         Matrix matrix = Db.JSON.convertValue(versions.get(versions.size() - 1).get("matrix"), Matrix.class);
-        postgres.put("basis", "権限の表 版 " + versions.size());
+        JsonNode latest = versions.get(versions.size() - 1);
+        postgres.put("basis", "権限の表 版 " + versions.size() + "、確定 " + latest.path("by").asText() + " "
+                + latest.path("at").asText());
         var tables = postgres.putArray("tables");
+        var patterns = postgres.putArray("patterns");
         matrix.decided().forEach(a -> {
-            var t = tables.addObject().put("name", a.table()).put("pii", a.pii());
+            // * を含む行は名前の型。診断の時に、当てはまる表に使う
+            var t = (a.table().contains("*") ? patterns : tables).addObject().put("name", a.table()).put("pii", a.pii());
             a.read().forEach(t.putArray("read")::add);
             a.write().forEach(t.putArray("write")::add);
         });
-        matrix.undecided().forEach(postgres.putArray("undecided")::add);
+        var undecided = postgres.putArray("undecided");
+        matrix.undecided().stream().filter(n -> !n.contains("*")).forEach(undecided::add);
     }
 }

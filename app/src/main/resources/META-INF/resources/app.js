@@ -63,6 +63,18 @@ const time = t => t ? new Date(t).toLocaleString('ja-JP') : '-';
 const badge = s => h('span', { class: 's ' + s }, SEVERITY[s] || s);
 const link = (href, text) => h('a', { href }, text);
 
+// 診断の前に、届くか、ログインできるか、所有確認の値があるかを確かめる
+function checkCard(t) {
+  if (!['web', 'mcp', 'postgres', 'iceberg'].some(k => t.config[k])) return null;
+  const out = h('div');
+  return card('接続の確認', h('div', { class: 'actions' }, h('button', { type: 'button', onclick: act(async () => {
+    const items = await api(`/targets/${encodeURIComponent(t.name)}/check`, 'POST');
+    out.replaceChildren(table(['項目', '状態', '内容'], items.map(i => [i.item,
+      h('span', { class: 's ' + (i.ok ? 'OK' : 'HIGH') }, i.ok ? '問題なし' : '問題あり'), i.message])));
+    translate(out);
+  }, false) }, '接続を確かめる')), out);
+}
+
 // 到達の一覧: 行が資源、列が役割。期待と違う行を上に出す
 function reachCard(cells) {
   if (!cells.length) return null;
@@ -405,6 +417,7 @@ const pages = {
         await api(`/admin/targets/${t.name}/screenshots`, 'PUT', { on: !t.config.web.screenshots });
         await render();
       }, t.config.web.screenshots ? 'danger' : 'primary'))),
+    me.admin && t.status === 'ACTIVE' && checkCard(t),
     t.config.postgres && card('権限の設定', h('p', { class: 'muted' }, '役割ごとに読んでよい表を決めて、診断の期待値にします。'),
       h('p', {}, link('#permissions/' + t.name, '権限の表を開く'))),
     me.admin && card('対象の名前を変える', form([field('新しい名前 (英小文字、数字、-)', 'name', { value: t.name, maxlength: '63' })],

@@ -2,6 +2,7 @@ package io.quarkusdroneshop.yata.probe;
 
 import io.quarkusdroneshop.yata.model.CheckResult;
 import io.quarkusdroneshop.yata.model.Finding;
+import io.quarkusdroneshop.yata.model.Reach;
 import io.quarkusdroneshop.yata.model.Status;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -25,6 +26,15 @@ final class Results {
     private final Map<String, List<Outcome>> outcomes = new LinkedHashMap<>();
     private final List<Finding> findings = new ArrayList<>();
     private String controlFailure;
+    private final List<Reach> reach = new ArrayList<>();
+
+    void reach(String topic, boolean pii, String role, boolean mayRead, boolean mayWrite, Boolean read, Boolean write) {
+        reach.add(new Reach(topic, pii, role, mayRead, mayWrite, read, write));
+    }
+
+    List<Reach> reach() {
+        return List.copyOf(reach);
+    }
 
     void pass(String checkId) {
         add(checkId, Status.PASSED, null);

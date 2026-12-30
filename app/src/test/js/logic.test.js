@@ -54,3 +54,8 @@ test('到達の一覧: 許可外、不足、未定、試せていないを分け
   assert.strictEqual(cell(true, false, null, null), 'skipped');
   assert.strictEqual(cell(true, false, true, false), 'same');
 });
+
+test('到達の一覧: 書き込みを試していない組は、読み取りだけを比べる', () => {
+  const x = Logic.reach({ mayRead: false, mayWrite: false, read: false, write: null });
+  assert.deepStrictEqual([x.state, x.label], ['same', '読めない']);
+});

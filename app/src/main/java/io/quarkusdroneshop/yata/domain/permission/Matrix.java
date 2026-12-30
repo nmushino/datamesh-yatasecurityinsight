@@ -46,7 +46,7 @@ public record Matrix(List<Role> roles, List<Row> rows) {
         require(rows.size() <= 200, "表は200までです");
         Set<String> tables = new HashSet<>();
         for (Row row : rows) {
-            require(row.name() != null && row.name().matches("[a-z_][a-z0-9_]{0,62}\\.[a-z_][a-z0-9_]{0,62}")
+            require(row.name() != null && row.name().matches("[a-z_*][a-z0-9_*]{0,62}\\.[a-z_*][a-z0-9_*]{0,62}")
                     && tables.add(row.name()), "表の名前が不正か、重なっています: " + row.name());
             require(row.perms() == null || known.containsAll(row.perms().keySet()), "知らない役割があります: " + row.name());
         }

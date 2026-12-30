@@ -7,7 +7,8 @@ const baseLevel = (row, role) => row.pii && role.base !== 'ADMIN' ? 'NONE' : rol
 
 pages.permissions = async name => {
   const saved = await api('/permissions/' + encodeURIComponent(name));
-  const latest = saved.latest && saved.latest.matrix;
+  // 下書きがあれば、それを続きから編集する
+  const latest = saved.draft || (saved.latest && saved.latest.matrix);
   const roles = saved.roles.map(n => ({ name: n,
     base: latest && (latest.roles.find(r => r.name === n) || {}).base || '' }));
   const rows = latest ? latest.rows.map(r => ({ ...r, perms: { ...r.perms } }))
@@ -31,15 +32,18 @@ pages.permissions = async name => {
         else row.perms[role.name] = v;
       });
     root.replaceChildren(
-      card('1. 役割ごとの基本を選ぶ', h('div', { class: 'grid' }, roles.map(role => h('label', {}, role.name,
+      card('1. 役割ごとの基本を選ぶ', h('div', { class: 'actions' },
+        [['READ', 'ひな形: 全員が読むだけ'], ['NONE', 'ひな形: 全員なし']].map(([v, t]) => h('button', { type: 'button',
+          onclick: () => { roles.forEach(r => { r.base = v; }); draw(); } }, t))), h('div', { class: 'grid' }, roles.map(role => h('label', {}, role.name,
         select(role.name, role.base, [['', '選ぶ'], ...LEVELS], v => { role.base = v; }))))),
       card('2. 違う行だけ直す',
         h('div', { class: 'actions' },
           me.admin && h('button', { type: 'button', onclick: act(load, false) }, '対象から表を読み込む'),
+          h('button', { type: 'button', onclick: addPattern }, '名前の型を足す'),
           h('button', { type: 'button', 'aria-pressed': String(all), onclick: () => { all = !all; draw(); } }, '全体を表示')),
         !chosen ? h('p', { class: 'muted' }, '先に、すべての役割の基本を選んでください。')
           : table(['表', '個人情報', '未定', ...roles.map(r => r.name)], shown.map(row => [
-            h('span', {}, row.name, row.isNew && h('span', { class: 'muted' }, ' 新しい表')),
+            h('span', {}, row.name, row.name.includes('*') ? h('span', { class: 'muted' }, ' 名前の型') : row.isNew && h('span', { class: 'muted' }, ' 新しい表')),
             h('input', { type: 'checkbox', checked: row.pii, 'aria-label': `${row.name} 個人情報`,
               onchange: e => { row.pii = e.target.checked; row.perms = {}; draw(); } }),
             h('input', { type: 'checkbox', checked: row.undecided, 'aria-label': `${row.name} 未定`,
@@ -47,11 +51,22 @@ pages.permissions = async name => {
             ...roles.map(role => cell(row, role))]), rows.length ? '違う行はありません' : '表がありません。対象から読み込んでください。'),
         chosen && h('p', { class: 'muted' }, `全部で ${rows.length} 表、表示していない ${rows.length - shown.length} 表は基本のとおりです。`)),
       h('p', { class: open ? 'warn' : 'muted' }, open ? `未定の ${open} 表は、診断で「調べていない」になります。` : '未定の表はありません。'),
-      me.admin && h('div', { class: 'actions' }, h('button', { type: 'button', class: 'primary', onclick: act(async () => {
-        await api('/permissions/' + encodeURIComponent(name), 'POST', { roles: roles.map(r => ({ name: r.name, base: r.base })),
-          rows: rows.map(r => ({ name: r.name, pii: r.pii, undecided: r.undecided, perms: r.perms })) });
-      }) }, 'この内容で確定')));
+      me.admin && h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'primary', onclick: act(() =>
+          api('/permissions/' + encodeURIComponent(name), 'POST', matrix())) }, 'この内容で確定'),
+        h('button', { type: 'button', onclick: act(() =>
+          api(`/permissions/${encodeURIComponent(name)}/draft`, 'POST', matrix())) }, '下書きを保存')));
     translate(root);
+  }
+
+  const matrix = () => ({ roles: roles.map(r => ({ name: r.name, base: r.base || null })),
+    rows: rows.map(r => ({ name: r.name, pii: r.pii, undecided: r.undecided, perms: r.perms })) });
+
+  // * を含む名前は、後から増える表にも当てはまる
+  function addPattern() {
+    const n = (prompt(translated('名前の型 (例: public.sales_*)')) || '').trim();
+    if (n.includes('*') && !rows.some(r => r.name === n)) rows.push({ name: n, pii: false, undecided: false, perms: {}, isNew: true });
+    draw();
   }
 
   // 新しい表は未定で足す。名前だけを読み、権限は読まない
@@ -66,5 +81,6 @@ pages.permissions = async name => {
     h('p', { class: 'muted' }, saved.version
       ? `対象: ${name}　確定した版 ${saved.version} (${saved.latest.by}、${time(saved.latest.at)})`
       : `対象: ${name}　まだ確定していません。診断は、登録した設定を使います。`),
+    saved.draft && h('p', { class: 'warn' }, '下書きを表示しています。確定するまで、診断には使いません。'),
     root];
 };

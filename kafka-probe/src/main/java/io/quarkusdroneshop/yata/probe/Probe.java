@@ -302,10 +302,14 @@ final class Probe {
                     results.error("KAFKA-AUTHZ-WRITE", m.name() + ": 対照確認が失敗しました");
                     continue;
                 }
-                judge("KAFKA-AUTHZ-READ", m, m.denied(), clients.read(m.denied(), topic, marker), location,
-                        "許可していない利用者が読み取れた");
-                judge("KAFKA-AUTHZ-WRITE", m, m.denied(), clients.write(m.denied(), topic, "yata-denied"), location,
-                        "許可していない利用者が書き込めた");
+                boolean pii = config.stances() != null && !config.stances().isEmpty();
+                results.reach(topic, pii, m.name() + " " + m.allowed().principal(), true, true, true, true);
+                Attempt read = clients.read(m.denied(), topic, marker);
+                judge("KAFKA-AUTHZ-READ", m, m.denied(), read, location, "許可していない利用者が読み取れた");
+                Attempt write = clients.write(m.denied(), topic, "yata-denied");
+                judge("KAFKA-AUTHZ-WRITE", m, m.denied(), write, location, "許可していない利用者が書き込めた");
+                results.reach(topic, pii, m.name() + " " + m.denied().principal(), false, false, reached(read),
+                        reached(write));
                 if (m.revoked() != null) {
                     judge("KAFKA-AUTH-REVOKED", m, m.revoked(), clients.read(m.revoked(), topic, marker), location,
                             "止めた利用者が読み取れた");
@@ -332,6 +336,11 @@ final class Probe {
         }
     }
 
+    /** 拒否は false、できたら true、判定できなければ null。 */
+    private static Boolean reached(Attempt attempt) {
+        return attempt.refused() ? Boolean.FALSE : attempt.verdict() == Verdict.ALLOWED ? Boolean.TRUE : null;
+    }
+
     private void reach() {
         if (config.stances() == null || config.stances().isEmpty()) {
             results.notRun("KAFKA-PII-REACH", "立場が設定されていません");
@@ -346,6 +355,9 @@ final class Probe {
             }
             for (String topic : config.topics()) {
                 Attempt read = clients.read(stance.client(), topic, marker);
+                // 書き込みは試さない
+                results.reach(topic, true, stance.name(), false, false,
+                        read.matches() > 0 ? Boolean.TRUE : reached(read), null);
                 if (read.matches() > 0) {
                     results.fail("KAFKA-PII-REACH", "HIGH", "kafka://topics/" + topic, "個人情報が許可外から見える",
                             Map.of("principal", stance.client().principal(), "stance", stance.name(),

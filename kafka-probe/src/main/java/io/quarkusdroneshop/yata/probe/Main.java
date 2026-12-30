@@ -30,7 +30,7 @@ public final class Main {
         Results results = new Probe(config).run();
         List<CheckResult> checks = results.checks();
         EngineResult result = new EngineResult(Results.ENGINE, VERSION, null, config.mode(), startedAt, checks,
-                results.findings(), scope(config), List.of());
+                results.findings(), scope(config), List.of(), null, results.reach());
         String json = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT).writeValueAsString(result);
         if (args.length == 2) {
             Files.writeString(Path.of(args[1]), json);

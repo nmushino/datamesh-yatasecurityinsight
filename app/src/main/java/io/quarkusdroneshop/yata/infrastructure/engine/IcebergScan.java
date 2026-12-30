@@ -5,12 +5,14 @@ import static io.quarkusdroneshop.yata.infrastructure.engine.DataScan.require;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkusdroneshop.yata.model.EngineResult;
+import io.quarkusdroneshop.yata.model.Reach;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -78,6 +80,7 @@ public final class IcebergScan {
             if (config.baseUrl().startsWith("http://")) {
                 scan.add("ICEBERG-TLS", "HIGH", location, "Iceberg のカタログに暗号化していない接続を使っている", Map.of());
             }
+            List<Reach> reach = new ArrayList<>();
             for (Role role : config.roles()) {
                 String token = env.apply(role.tokenEnv());
                 if (token == null) {
@@ -88,6 +91,10 @@ public final class IcebergScan {
                     String[] name = table.name().split("\\.");
                     var response = get(client, v1 + "namespaces/" + name[0] + "/tables/" + name[1], token);
                     int status = response.statusCode();
+                    // 参照だけで調べるので、書き込みは null
+                    reach.add(new Reach(table.name(), table.pii(), role.name(), table.read().contains(role.name()), false,
+                            status == 200 ? Boolean.TRUE
+                                    : status == 401 || status == 403 || status == 404 ? Boolean.FALSE : null, null));
                     if (status == 200) {
                         Map<String, Object> who = Map.of("principal", role.name());
                         String at = location + "/" + table.name();
@@ -105,9 +112,27 @@ public final class IcebergScan {
                     }
                 }
             }
-            return scan.result(CHECKS, config.tables().stream().map(t -> location + "/" + t.name()).toList());
+            var r = scan.result(CHECKS, config.tables().stream().map(t -> location + "/" + t.name()).toList());
+            return new EngineResult(r.engine(), r.engineVersion(), r.feedDate(), r.mode(), r.startedAt(), r.checks(),
+                    r.findings(), r.scope(), r.subjects(), null, reach);
         } catch (IOException | IllegalArgumentException e) {
             return scan.failed(CHECKS, "Iceberg の試験を実行できません: " + e.getMessage());
+        }
+    }
+
+    /** 接続と所有の確認だけを行う。問題があれば例外。 */
+    public static void check(Config config, String ownerToken, Function<String, String> env)
+            throws IOException, InterruptedException {
+        validate(config);
+        String token = env.apply(config.roles().get(0).tokenEnv());
+        require(token != null, config.roles().get(0).name() + " のトークンがありません");
+        try (HttpClient client = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY)
+                .connectTimeout(Duration.ofSeconds(5)).build()) {
+            var owner = get(client, config.baseUrl().replaceAll("/+$", "") + "/v1/"
+                    + (config.prefix() == null || config.prefix().isEmpty() ? "" : config.prefix() + "/")
+                    + "namespaces/" + config.namespace(), token);
+            require(owner.statusCode() == 200 && JSON.readTree(owner.body()).path("properties")
+                    .path("yata-scan-allowed").asText().equals(ownerToken), "対象の所有を確認できません");
         }
     }
 

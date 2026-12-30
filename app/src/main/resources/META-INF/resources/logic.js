@@ -66,10 +66,11 @@ const Logic = (() => {
   function reach(c) {
     const text = (r, w) => r && w ? '読み書き' : r ? '読むだけ' : w ? '書くだけ' : 'なし';
     if (c.read == null) return { state: 'skipped', label: '試せていない' };
-    const actual = text(c.read, c.write);
+    const actual = c.write == null ? (c.read ? '読める' : '読めない') : text(c.read, c.write);
     if (c.mayRead == null) return { state: 'open', label: actual };
-    if (c.read && !c.mayRead || c.write && !c.mayWrite) return { state: 'over', label: actual };
-    if (!c.read && c.mayRead || !c.write && c.mayWrite) return { state: 'short', label: actual };
+    // 書き込みを試していない組 (write が null) は、読み取りだけを比べる
+    if (c.read && !c.mayRead || c.write === true && !c.mayWrite) return { state: 'over', label: actual };
+    if (!c.read && c.mayRead || c.write === false && c.mayWrite) return { state: 'short', label: actual };
     return { state: 'same', label: actual };
   }
 

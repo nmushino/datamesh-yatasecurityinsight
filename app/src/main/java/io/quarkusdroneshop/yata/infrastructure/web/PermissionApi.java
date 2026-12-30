@@ -9,6 +9,7 @@ import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
+import java.io.IOException;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
@@ -42,7 +43,26 @@ public class PermissionApi {
         // JsonNode のままでは返せないので、Map に直す
         result.put("latest", versions.isEmpty() ? null
                 : Db.JSON.convertValue(versions.get(versions.size() - 1), Map.class));
+        Map<String, Object> draft = db.first("SELECT value FROM setting WHERE key = ?", "permdraft:" + name);
+        try {
+            result.put("draft", draft == null ? null : Db.JSON.readValue((String) draft.get("value"), Map.class));
+        } catch (IOException e) {
+            throw new IllegalStateException("下書きを読めません", e);
+        }
         return result;
+    }
+
+    /** 途中の内容を残す。診断には使わない。 */
+    @POST
+    @Path("/{name}/draft")
+    public void draft(@PathParam("name") String name, Matrix matrix) {
+        caller.admin();
+        postgres(caller.target(name));
+        if (matrix == null || matrix.rows().size() > 200 || matrix.roles().size() > 8) {
+            throw new BadRequestException("下書きの内容が不正です");
+        }
+        db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                "permdraft:" + name, Db.JSON.valueToTree(matrix).toString());
     }
 
     @GET
@@ -82,6 +102,7 @@ public class PermissionApi {
                 .set("matrix", Db.JSON.valueToTree(matrix));
         db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 Permissions.key(name), versions.toString());
+        db.update("DELETE FROM setting WHERE key = ?", "permdraft:" + name);
         db.audit(caller.name(), "権限の表の確定", name, "版 " + versions.size());
     }
 

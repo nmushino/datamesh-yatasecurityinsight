@@ -205,7 +205,7 @@ public final class Report {
         }
         h.append("<h2>到達の一覧</h2><table><tr><th>資源</th><th>役割</th><th>期待</th><th>実際</th><th>結果</th></tr>");
         for (Reach c : cells) {
-            row(h, c.resource() + (c.pii() ? " (個人情報)" : ""), c.role(), access(c.mayRead(), c.mayWrite(), "未定"),
+            row(h, c.resource() + (c.pii() ? " (個人情報)" : ""), c.role(), access(c.mayRead(), c.read() != null && c.write() == null ? null : c.mayWrite(), "未定"),
                     access(c.read(), c.write(), "試せていない"),
                     List.of("許可外で届く", "届くはずが届かない", "試せていない", "未定", "期待どおり").get(order(c)));
         }
@@ -219,15 +219,20 @@ public final class Report {
         if (c.mayRead() == null) {
             return 3;
         }
-        if (c.read() && !c.mayRead() || c.write() && !c.mayWrite()) {
+        // 書き込みを試していない組は、読み取りだけを比べる
+        boolean write = Boolean.TRUE.equals(c.write());
+        if (c.read() && !c.mayRead() || write && !c.mayWrite()) {
             return 0;
         }
-        return !c.read() && c.mayRead() || !c.write() && c.mayWrite() ? 1 : 4;
+        return !c.read() && c.mayRead() || c.write() != null && !write && c.mayWrite() ? 1 : 4;
     }
 
     private static String access(Boolean read, Boolean write, String unknown) {
-        if (read == null || write == null) {
+        if (read == null) {
             return unknown;
+        }
+        if (write == null) {
+            return read ? "読める" : "読めない";
         }
         return read && write ? "読み書き" : read ? "読むだけ" : write ? "書くだけ" : "なし";
     }
