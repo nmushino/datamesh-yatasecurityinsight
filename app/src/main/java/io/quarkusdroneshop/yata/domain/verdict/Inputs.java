@@ -55,7 +55,8 @@ public final class Inputs {
                 out.add(new EngineResult(r.engine(), r.engineVersion(), r.feedDate(), r.mode(), r.startedAt(),
                         List.of(new CheckResult("IMAGE-SIGNATURE", Status.ERROR,
                                 "部品を調べたイメージと同じものか確認できません")),
-                        List.of(), r.scope(), r.subjects(), r.coverage()));
+                        List.of(), r.scope(), r.subjects(), r.coverage(),
+                        r.reach()));
             } else {
                 out.add(r);
             }

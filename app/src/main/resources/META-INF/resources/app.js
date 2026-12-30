@@ -62,6 +62,28 @@ const duration = s => s < 60 ? `${Math.round(s)}秒` : `${Math.floor(s / 60)}分
 const time = t => t ? new Date(t).toLocaleString('ja-JP') : '-';
 const badge = s => h('span', { class: 's ' + s }, SEVERITY[s] || s);
 const link = (href, text) => h('a', { href }, text);
+
+// 到達の一覧: 行が資源、列が役割。期待と違う行を上に出す
+function reachCard(cells) {
+  if (!cells.length) return null;
+  const roles = [...new Set(cells.map(c => c.role))];
+  const mark = { over: ['HIGH', '許可外で届く'], short: ['MEDIUM', '届かない'], open: ['NONE', '未定'],
+    skipped: ['NONE', ''], same: ['OK', '期待どおり'] };
+  const order = ['over', 'short', 'skipped', 'open', 'same'];
+  const rows = [...new Set(cells.map(c => c.resource))].map(name => {
+    const list = roles.map(role => cells.find(c => c.resource === name && c.role === role));
+    return { name, list, pii: list.some(c => c && c.pii),
+      rank: Math.min(...list.filter(Boolean).map(c => order.indexOf(Logic.reach(c).state))) };
+  }).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
+  const cell = c => {
+    if (!c) return '-';
+    const x = Logic.reach(c), [tone, note] = mark[x.state];
+    return h('span', {}, h('span', { class: 's ' + tone }, x.label), note && [' ', h('span', { class: 'muted' }, note)]);
+  };
+  return card('到達の一覧', h('p', { class: 'muted' }, '各ますは、実際にできたことです。期待と違う行を上に出します。'),
+    table(['資源', ...roles], rows.map(r => [h('span', {}, r.name, r.pii && h('span', { class: 'muted' }, ' 個人情報')),
+      ...r.list.map(cell)])));
+}
 // CVE 番号は、NVD の説明へのリンクにする。ほかの形の番号は文字のまま
 const cveRef = id => /^CVE-\d{4}-\d{4,}$/.test(id || '')
   ? h('a', { href: 'https://nvd.nist.gov/vuln/detail/' + id, target: '_blank', rel: 'noopener noreferrer', title: 'NVD' }, id)
@@ -460,6 +482,7 @@ const pages = {
           f.finding.evidence.cve && [' ', cveRef(f.finding.evidence.cve)]],
         f.finding.location, DIFF[f.diff] + (f.exclusion && f.exclusion.status === 'APPROVED' ? ' (除外)' : ''),
         f.record && f.record.assignee || '-', f.record && f.record.due || '-']), '指摘はありません'))),
+      reachCard(r.reach || []),
       covered && covered.missed.length > 0 && card('調べられなかった画面', h('ul', {}, covered.missed.map(m => h('li', {}, m)))),
       card('確認の一覧', table(['確認', '状態', '理由'], v.checks.map(c => [c.id,
         { PASSED: '合格', FAILED: '不合格', ERROR: '失敗', NOT_RUN: '未実施' }[c.status], c.reason || '']))),

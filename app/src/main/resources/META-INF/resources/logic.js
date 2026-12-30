@@ -62,6 +62,17 @@ const Logic = (() => {
     return sections;
   }
 
-  return { detection, definedApis, recorded, compare, advice };
+  // 到達の一覧の1ます。期待と実際を比べる
+  function reach(c) {
+    const text = (r, w) => r && w ? '読み書き' : r ? '読むだけ' : w ? '書くだけ' : 'なし';
+    if (c.read == null) return { state: 'skipped', label: '試せていない' };
+    const actual = text(c.read, c.write);
+    if (c.mayRead == null) return { state: 'open', label: actual };
+    if (c.read && !c.mayRead || c.write && !c.mayWrite) return { state: 'over', label: actual };
+    if (!c.read && c.mayRead || !c.write && c.mayWrite) return { state: 'short', label: actual };
+    return { state: 'same', label: actual };
+  }
+
+  return { detection, definedApis, recorded, compare, advice, reach };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;

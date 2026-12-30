@@ -216,6 +216,11 @@ public class Api {
         Map<String, Object> result = new LinkedHashMap<>(run);
         result.remove("diff");
         result.remove("report");
+        // 到達の一覧は、エンジンの結果の中にある
+        List<Object> reach = new ArrayList<>();
+        Db.tree(run.get("results")).forEach(r -> r.path("reach")
+                .forEach(c -> reach.add(Db.JSON.convertValue(c, Map.class))));
+        result.put("reach", reach);
         result.put("findings", findings);
         result.put("operates", caller.access().operates((String) caller.target(target).get("site")));
         return result;

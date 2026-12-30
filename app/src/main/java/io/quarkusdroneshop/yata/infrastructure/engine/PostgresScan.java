@@ -4,6 +4,7 @@ import static io.quarkusdroneshop.yata.infrastructure.engine.DataScan.require;
 
 import io.quarkusdroneshop.yata.model.CheckResult;
 import io.quarkusdroneshop.yata.model.EngineResult;
+import io.quarkusdroneshop.yata.model.Reach;
 import io.quarkusdroneshop.yata.model.Status;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -33,12 +34,15 @@ public final class PostgresScan {
     /** @param read 読んでよい役割。 @param write 書いてよい役割 */
     public record Table(String name, boolean pii, List<String> read, List<String> write) {}
 
-    /** @param undecided 確定した権限の表を使う場合だけ指定する。null でなければ、表にない表も未定にする */
+    /**
+     * @param undecided 確定した権限の表を使う場合だけ指定する。null でなければ、表にない表も未定にする
+     * @param basis     期待値の出どころ (権限の表の版)。結果に残す
+     */
     public record Config(String host, int port, String database, String sslmode, List<Role> roles,
-                         List<Table> tables, List<String> undecided) {
+                         List<Table> tables, List<String> undecided, String basis) {
 
         public Config(String host, int port, String database, String sslmode, List<Role> roles, List<Table> tables) {
-            this(host, port, database, sslmode, roles, tables, null);
+            this(host, port, database, sslmode, roles, tables, null, null);
         }
     }
 
@@ -89,30 +93,47 @@ public final class PostgresScan {
             if (ssl.equals("disable") || connects(config, "disable", user, password)) {
                 scan.add("PG-TLS", "HIGH", base, "暗号化していない Postgres の接続を受け付ける", Map.of());
             }
+            // 未定の表: 権限の表で未定にした表と、版にない表
+            Set<String> open = new TreeSet<>();
+            Set<String> existing = new TreeSet<>();
+            if (config.undecided() != null) {
+                Set<String> listed = config.tables().stream().map(Table::name).collect(Collectors.toSet());
+                try (Connection c = connect(config, ssl, user, password)) {
+                    existing.addAll(tables(c));
+                }
+                open.addAll(config.undecided());
+                existing.stream().filter(t -> !listed.contains(t)).forEach(open::add);
+            }
+            List<Reach> reach = new ArrayList<>();
             for (Role role : config.roles()) {
                 String u = env.apply(role.userEnv());
                 String p = env.apply(role.passwordEnv());
+                List<Reach> cells = new ArrayList<>();
                 if (u == null || p == null) {
                     scan.unverified.add(role.name() + " の利用者名かパスワードがありません");
-                    continue;
+                } else {
+                    try (Connection c = connect(config, ssl, u, p)) {
+                        role(scan, c, config, role, base, cells);
+                        undecided(c, open, existing, role, cells);
+                    } catch (SQLException e) {
+                        scan.unverified.add(role.name() + " で確かめられません (" + e.getSQLState() + ")");
+                    }
                 }
-                try (Connection c = connect(config, ssl, u, p)) {
-                    role(scan, c, config, role, base);
-                } catch (SQLException e) {
-                    scan.unverified.add(role.name() + " で確かめられません (" + e.getSQLState() + ")");
+                // 試せなかった表も、一覧に残す
+                for (Table t : config.tables()) {
+                    if (cells.stream().noneMatch(x -> x.resource().equals(t.name()))) {
+                        cells.add(new Reach(t.name(), t.pii(), role.name(), t.read().contains(role.name()),
+                                t.write().contains(role.name()), null, null));
+                    }
                 }
+                reach.addAll(cells);
             }
-            EngineResult result = scan.result(CHECKS,
-                    config.tables().stream().map(t -> base + "/" + t.name()).toList());
-            if (config.undecided() == null) {
-                return result;
+            EngineResult r = scan.result(CHECKS, config.tables().stream().map(t -> base + "/" + t.name()).toList());
+            if (!open.isEmpty()) {
+                r = withUndecided(r, open);
             }
-            Set<String> open = new TreeSet<>(config.undecided());
-            Set<String> listed = config.tables().stream().map(Table::name).collect(Collectors.toSet());
-            try (Connection c = connect(config, ssl, user, password)) {
-                tables(c).stream().filter(t -> !listed.contains(t)).forEach(open::add);
-            }
-            return open.isEmpty() ? result : withUndecided(result, open);
+            return new EngineResult(r.engine(), r.engineVersion(), r.feedDate(), r.mode(), r.startedAt(), r.checks(),
+                    r.findings(), r.scope(), config.basis() == null ? List.of() : List.of(config.basis()), null, reach);
         } catch (SQLException e) {
             return scan.failed(CHECKS, "Postgres の試験を実行できません (" + e.getSQLState() + ")");
         } catch (IllegalArgumentException e) {
@@ -172,7 +193,33 @@ public final class PostgresScan {
         }
     }
 
-    private static void role(DataScan scan, Connection c, Config config, Role role, String base) throws SQLException {
+    /** 未定の表は、期待なしで実際だけを記録する。指摘にはしない。 */
+    private static void undecided(Connection c, Set<String> open, Set<String> existing, Role role, List<Reach> cells)
+            throws SQLException {
+        try (Statement s = c.createStatement()) {
+            for (String table : open) {
+                if (existing.contains(table)) {
+                    cells.add(new Reach(table, false, role.name(), null, null, readable(s, table), writable(s, table)));
+                }
+            }
+        }
+    }
+
+    private static boolean writable(Statement s, String table) throws SQLException {
+        // 表の名前は validate で英小文字、数字、_ だけに限っている
+        try (ResultSet r = s.executeQuery(
+                "SELECT has_table_privilege('" + table + "', 'INSERT, UPDATE, DELETE, TRUNCATE')")) {
+            return r.next() && r.getBoolean(1);
+        } catch (SQLException e) {
+            if ("42501".equals(e.getSQLState())) {
+                return false;
+            }
+            throw e;
+        }
+    }
+
+    private static void role(DataScan scan, Connection c, Config config, Role role, String base, List<Reach> cells)
+            throws SQLException {
         Map<String, Object> who = Map.of("principal", role.name());
         try (Statement s = c.createStatement()) {
             try (ResultSet r = s.executeQuery(
@@ -183,22 +230,17 @@ public final class PostgresScan {
             }
             for (Table t : config.tables()) {
                 String location = base + "/" + t.name();
-                if (!t.read().contains(role.name()) && readable(s, t.name())) {
+                boolean mayRead = t.read().contains(role.name());
+                boolean mayWrite = t.write().contains(role.name());
+                boolean read = readable(s, t.name());
+                boolean write = writable(s, t.name());
+                cells.add(new Reach(t.name(), t.pii(), role.name(), mayRead, mayWrite, read, write));
+                if (!mayRead && read) {
                     scan.add(t.pii() ? "PG-PII-REACH" : "PG-AUTHZ-READ", "HIGH", location,
                             t.pii() ? "個人情報のある表を、許可外の利用者が読める" : "許可のない利用者が表を読める", who);
                 }
-                if (!t.write().contains(role.name())) {
-                    // 表の名前は validate で英小文字、数字、_ だけに限っている
-                    try (ResultSet r = s.executeQuery("SELECT has_table_privilege('" + t.name()
-                            + "', 'INSERT, UPDATE, DELETE, TRUNCATE')")) {
-                        if (r.next() && r.getBoolean(1)) {
-                            scan.add("PG-AUTHZ-WRITE", "HIGH", location, "許可のない利用者が表を書き換えられる", who);
-                        }
-                    } catch (SQLException e) {
-                        if (!"42501".equals(e.getSQLState())) {
-                            throw e;
-                        }
-                    }
+                if (!mayWrite && write) {
+                    scan.add("PG-AUTHZ-WRITE", "HIGH", location, "許可のない利用者が表を書き換えられる", who);
                 }
             }
         }

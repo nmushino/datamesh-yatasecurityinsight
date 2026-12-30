@@ -6,12 +6,14 @@ import io.quarkusdroneshop.yata.domain.verdict.Verdict;
 import io.quarkusdroneshop.yata.model.CheckResult;
 import io.quarkusdroneshop.yata.model.EngineResult;
 import io.quarkusdroneshop.yata.model.Finding;
+import io.quarkusdroneshop.yata.model.Reach;
 import io.quarkusdroneshop.yata.model.Status;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.Objects;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -107,6 +109,8 @@ public final class Report {
             h.append("</table>");
         }
 
+        reach(h, results);
+
         scope(h, verdict, results);
 
         h.append("<h2>確認の一覧</h2><table><tr><th>確認</th><th>状態</th><th>理由</th></tr>");
@@ -191,6 +195,43 @@ public final class Report {
         h.append("<dt>").append(term).append("</dt><dd>").append(text(value)).append("</dd>");
     }
 
+    /** 役割ごとの到達の一覧。期待と違う組を先に並べる。 */
+    private static void reach(StringBuilder h, List<EngineResult> results) {
+        List<Reach> cells = results.stream().flatMap(r -> r.reach().stream())
+                .sorted(Comparator.comparingInt(Report::order).thenComparing(Reach::resource).thenComparing(Reach::role))
+                .toList();
+        if (cells.isEmpty()) {
+            return;
+        }
+        h.append("<h2>到達の一覧</h2><table><tr><th>資源</th><th>役割</th><th>期待</th><th>実際</th><th>結果</th></tr>");
+        for (Reach c : cells) {
+            row(h, c.resource() + (c.pii() ? " (個人情報)" : ""), c.role(), access(c.mayRead(), c.mayWrite(), "未定"),
+                    access(c.read(), c.write(), "試せていない"),
+                    List.of("許可外で届く", "届くはずが届かない", "試せていない", "未定", "期待どおり").get(order(c)));
+        }
+        h.append("</table>");
+    }
+
+    private static int order(Reach c) {
+        if (c.read() == null) {
+            return 2;
+        }
+        if (c.mayRead() == null) {
+            return 3;
+        }
+        if (c.read() && !c.mayRead() || c.write() && !c.mayWrite()) {
+            return 0;
+        }
+        return !c.read() && c.mayRead() || !c.write() && c.mayWrite() ? 1 : 4;
+    }
+
+    private static String access(Boolean read, Boolean write, String unknown) {
+        if (read == null || write == null) {
+            return unknown;
+        }
+        return read && write ? "読み書き" : read ? "読むだけ" : write ? "書くだけ" : "なし";
+    }
+
     private static void scope(StringBuilder h, Verdict verdict, List<EngineResult> results) {
         List<String> done = new ArrayList<>();
         List<String> not = new ArrayList<>();
@@ -213,6 +254,7 @@ public final class Report {
                 not.add("MCP: ツールの実行、入力の値を変える試験、リソースとプロンプトは調べていません");
             } else if (r.engine().equals("postgres-probe")) {
                 done.add("Postgres: 認証、暗号化、設定した表の権限を調べました (表の中身は読んでいません)");
+                r.subjects().forEach(x -> done.add("Postgres の期待値: " + x));
                 not.add("Postgres: 設定していない表、行や列の単位の権限は調べていません");
             } else if (r.engine().equals("iceberg-probe")) {
                 done.add("Iceberg: カタログの認証と、設定した表の読み取りの権限を調べました (データは読んでいません)");

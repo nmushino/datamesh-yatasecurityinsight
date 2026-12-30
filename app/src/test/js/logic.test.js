@@ -45,3 +45,12 @@ test('操作の記録は、API らしい呼び出しだけを使い、値と問�
   assert.deepEqual(seen.map(r => `${r.method} ${r.path}`), ['GET /api/x', 'POST /login']);
   assert.ok(!JSON.stringify(seen).includes('secret'));
 });
+
+test('到達の一覧: 許可外、不足、未定、試せていないを分ける', () => {
+  const cell = (mayRead, mayWrite, read, write) => Logic.reach({ mayRead, mayWrite, read, write }).state;
+  assert.strictEqual(cell(false, false, true, false), 'over');
+  assert.strictEqual(cell(true, true, true, false), 'short');
+  assert.strictEqual(cell(null, null, true, true), 'open');
+  assert.strictEqual(cell(true, false, null, null), 'skipped');
+  assert.strictEqual(cell(true, false, true, false), 'same');
+});

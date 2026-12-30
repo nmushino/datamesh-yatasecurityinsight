@@ -35,6 +35,7 @@ public final class Permissions {
             return;
         }
         Matrix matrix = Db.JSON.convertValue(versions.get(versions.size() - 1).get("matrix"), Matrix.class);
+        postgres.put("basis", "権限の表 版 " + versions.size());
         var tables = postgres.putArray("tables");
         matrix.decided().forEach(a -> {
             var t = tables.addObject().put("name", a.table()).put("pii", a.pii());
