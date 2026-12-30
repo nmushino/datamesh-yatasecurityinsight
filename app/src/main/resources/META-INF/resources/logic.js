@@ -74,6 +74,23 @@ const Logic = (() => {
     return { state: 'same', label: actual };
   }
 
-  return { detection, definedApis, recorded, compare, advice, reach };
+  // HAR から、登録する画面と API の一覧を作る。同じオリジンだけを使い、クエリと本文は捨てる
+  function fromHar(har, baseUrl) {
+    const origin = new URL(baseUrl || har.log.entries[0].request.url).origin;
+    const screens = new Set(), apis = new Set(), excludes = new Set();
+    for (const e of har.log.entries) {
+      const url = new URL(e.request.url);
+      if (url.origin !== origin) continue;
+      const type = (e.response.content && e.response.content.mimeType) || '';
+      // 長い部分はトークンかもしれないので、置き換える
+      const path = url.pathname.split('/').map(p => p.length >= 24 ? '{id}' : p).join('/');
+      if (/logout|signout|delete|remove/i.test(path)) excludes.add(path);
+      else if (/html/.test(type) && e.request.method === 'GET') { if (!path.includes('{id}')) screens.add(path); }
+      else if (/json|xml/.test(type)) apis.add(`${e.request.method} ${path.replace(/\/\d+(?=\/|$)/g, '/{id}')}`);
+    }
+    return { origin, screens: [...screens], apis: [...apis], excludes: [...excludes] };
+  }
+
+  return { detection, definedApis, recorded, compare, advice, reach, fromHar };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;

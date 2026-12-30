@@ -63,6 +63,22 @@ const time = t => t ? new Date(t).toLocaleString('ja-JP') : '-';
 const badge = s => h('span', { class: 's ' + s }, SEVERITY[s] || s);
 const link = (href, text) => h('a', { href }, text);
 
+// HAR を読んで、画面と除外の欄に足す。ファイルは送らず、ブラウザの中で読む
+function harInput() {
+  const note = h('div', { class: 'muted' });
+  const input = h('input', { type: 'file', accept: '.har,.json', onchange: act(async e => {
+    const form = e.target.form;
+    const found = Logic.fromHar(JSON.parse(await e.target.files[0].text()), form.baseUrl.value);
+    e.target.value = '';
+    const add = (field, list) => { field.value = [...new Set([...field.value.split('\n').filter(Boolean), ...list])].join('\n'); };
+    if (!form.baseUrl.value) form.baseUrl.value = found.origin;
+    add(form.screens, found.screens);
+    add(form.excludes, found.excludes.map(p => `^${p.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}$ 操作の記録から除外`));
+    note.textContent = `画面 ${found.screens.length}、除外 ${found.excludes.length}、API ${found.apis.length}: ${found.apis.join(', ')}`;
+  }, false) });
+  return h('label', {}, '操作の記録 (HAR) から画面の一覧を作る', input, note);
+}
+
 // 診断の前に、届くか、ログインできるか、所有確認の値があるかを確かめる
 function checkCard(t) {
   if (!['web', 'mcp', 'postgres', 'iceberg'].some(k => t.config[k])) return null;
@@ -369,6 +385,7 @@ const pages = {
       field('利用者名の環境変数', 'usernameEnv', { placeholder: 'YATA_SECRET_…' }),
       field('パスワードの環境変数', 'passwordEnv', { placeholder: 'YATA_SECRET_…' }),
       field('ログイン後にだけ出る文字', 'loggedInText'),
+      harInput(),
       h('label', {}, '登録する画面 (1行に1つ)', h('textarea', { name: 'screens', rows: 3 })),
       h('label', {}, '調べないパス (1行に「正規表現 理由」)', h('textarea', { name: 'excludes', rows: 3 })),
       field('イメージ', 'image', { placeholder: 'registry.example/app@sha256:…' }),

@@ -81,6 +81,13 @@ final class ApiExtras {
                 error("API-RATE-LIMIT", "確認できません: " + e.getClass().getSimpleName());
             }
         }
+        if (plan.bola() != null) {
+            try {
+                bola(base, plan, env);
+            } catch (IOException e) {
+                error("API-BOLA", "確認できません: " + e.getClass().getSimpleName());
+            }
+        }
         if (plan.logout() != null) {
             try {
                 logout(base, plan, env);
@@ -88,6 +95,60 @@ final class ApiExtras {
                 error("API-LOGOUT", "確認できません: " + e.getClass().getSimpleName());
             }
         }
+    }
+
+    /** 自分のデータは読め、相手のデータは読めないこと。参照 (GET) だけで、本文は残さない。 */
+    private void bola(URI base, ApiProbe.Plan plan, Function<String, String> env)
+            throws IOException, InterruptedException {
+        var bola = plan.bola();
+        String location = "api://GET" + bola.path();
+        boolean leaked = false;
+        for (var reader : bola.ids().keySet()) {
+            var role = plan.roles().stream().filter(r -> r.name().equals(reader)).findFirst().orElseThrow();
+            HttpClient client = AuthzProbe.client();
+            String token = null;
+            if (role.tokenEnv() != null) {
+                token = env.apply(role.tokenEnv());
+            } else {
+                client = AuthzProbe.login(base, plan.loginPath(), env.apply(role.usernameEnv()),
+                        env.apply(role.passwordEnv()));
+            }
+            if (client == null || role.tokenEnv() != null && token == null) {
+                error("API-BOLA", reader + " でログインできません");
+                return;
+            }
+            // 対照確認: 自分のデータが読めなければ、拒否の結果は意味を持たない
+            if (read(client, token, base, bola.path(), bola.ids().get(reader)) / 100 != 2) {
+                error("API-BOLA", reader + " が自分のデータを読めません");
+                return;
+            }
+            for (var other : bola.ids().entrySet()) {
+                if (other.getKey().equals(reader) || other.getValue().equals(bola.ids().get(reader))) {
+                    continue;
+                }
+                int status = read(client, token, base, bola.path(), other.getValue());
+                if (status / 100 == 2) {
+                    leaked = true;
+                } else if (status != 401 && status != 403 && status != 404) {
+                    error("API-BOLA", "判定できません (状態 " + status + ")");
+                    return;
+                }
+            }
+        }
+        if (leaked) {
+            add("API-BOLA", "HIGH", location, "ほかの利用者のデータを、ID を指定して読める");
+        } else {
+            pass("API-BOLA");
+        }
+    }
+
+    private static int read(HttpClient client, String token, URI base, String path, String id)
+            throws IOException, InterruptedException {
+        var request = HttpRequest.newBuilder(base.resolve(path.replace("{id}", id))).timeout(Duration.ofSeconds(15));
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
     }
 
     private void loginLimit(URI base, ApiProbe.Plan plan, Function<String, String> env)

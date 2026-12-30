@@ -20,7 +20,7 @@ pages.permissions = async name => {
     onchange: e => { onchange(e.target.value); draw(); } },
     options.map(([v, t]) => h('option', { value: v, selected: v === value }, t)));
   // 基本と違う指定、個人情報、未定の行は、いつも表示する
-  const differs = r => r.pii || r.undecided || r.isNew || Object.keys(r.perms).length > 0;
+  const differs = r => r.pii || r.candidate || r.undecided || r.isNew || Object.keys(r.perms).length > 0;
 
   function draw() {
     const chosen = roles.every(r => r.base);
@@ -43,7 +43,7 @@ pages.permissions = async name => {
           h('button', { type: 'button', 'aria-pressed': String(all), onclick: () => { all = !all; draw(); } }, '全体を表示')),
         !chosen ? h('p', { class: 'muted' }, '先に、すべての役割の基本を選んでください。')
           : table(['表', '個人情報', '未定', ...roles.map(r => r.name)], shown.map(row => [
-            h('span', {}, row.name, row.name.includes('*') ? h('span', { class: 'muted' }, ' 名前の型') : row.isNew && h('span', { class: 'muted' }, ' 新しい表')),
+            h('span', {}, row.name, row.candidate && !row.pii && h('span', { class: 'warn' }, ` 個人情報の候補: ${row.candidate}`), row.name.includes('*') ? h('span', { class: 'muted' }, ' 名前の型') : row.isNew && h('span', { class: 'muted' }, ' 新しい表')),
             h('input', { type: 'checkbox', checked: row.pii, 'aria-label': `${row.name} 個人情報`,
               onchange: e => { row.pii = e.target.checked; row.perms = {}; draw(); } }),
             h('input', { type: 'checkbox', checked: row.undecided, 'aria-label': `${row.name} 未定`,
@@ -73,6 +73,12 @@ pages.permissions = async name => {
   async function load() {
     const names = await api(`/permissions/${encodeURIComponent(name)}/tables`);
     for (const n of names) if (!rows.some(r => r.name === n)) rows.push({ name: n, pii: false, undecided: true, perms: {}, isNew: true });
+    // 列の名前から個人情報の候補を出す。印は人が付ける
+    for (const line of await api(`/permissions/${encodeURIComponent(name)}/pii`)) {
+      const [table, columns] = line.split(': ');
+      const row = rows.find(r => r.name === table);
+      if (row && !row.pii) row.candidate = columns;
+    }
     draw();
   }
 

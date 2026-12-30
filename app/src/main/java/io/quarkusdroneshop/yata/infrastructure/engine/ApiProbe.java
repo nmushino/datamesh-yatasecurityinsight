@@ -36,11 +36,19 @@ public final class ApiProbe {
     /** ログアウトの後に、前の Cookie で check が開けないか。 */
     public record Logout(String role, String path, String method, String check) {}
 
+    /** 利用者ごとのデータの認可 (BOLA)。path の {id} に、役割ごとの「自分のデータの ID」を入れて参照する。 */
+    public record Bola(String path, Map<String, String> ids) {}
+
     public record Plan(String loginPath, List<Role> roles, List<Endpoint> apis, LoginLimit loginLimit,
-                       RateLimit rateLimit, Logout logout) {
+                       RateLimit rateLimit, Logout logout, Bola bola) {
+
+        public Plan(String loginPath, List<Role> roles, List<Endpoint> apis, LoginLimit loginLimit,
+                    RateLimit rateLimit, Logout logout) {
+            this(loginPath, roles, apis, loginLimit, rateLimit, logout, null);
+        }
 
         public Plan(String loginPath, List<Role> roles, List<Endpoint> apis) {
-            this(loginPath, roles, apis, null, null, null);
+            this(loginPath, roles, apis, null, null, null, null);
         }
     }
 
@@ -90,6 +98,12 @@ public final class ApiProbe {
         AuthzProbe.require(r == null || r.path() != null && AuthzProbe.safe(r.path())
                 && (r.requests() == null || r.requests() >= 5 && r.requests() <= 100),
                 "rateLimit には path が必要です (回数は5から100)");
+        Bola b = plan.bola();
+        AuthzProbe.require(b == null || b.path() != null && AuthzProbe.safe(b.path().replace("{id}", "1"))
+                && b.path().contains("{id}") && b.ids() != null && b.ids().size() >= 2
+                && b.ids().values().stream().allMatch(v -> v != null && v.matches("[A-Za-z0-9_-]{1,100}"))
+                && b.ids().keySet().stream().allMatch(n -> plan.roles().stream().anyMatch(x -> x.name().equals(n))),
+                "bola には {id} を含む path と、2つ以上の役割の ids が必要です");
         Logout o = plan.logout();
         AuthzProbe.require(o == null || login && o.check() != null && AuthzProbe.safe(o.check()) && o.path() != null
                 && o.path().matches("/[A-Za-z0-9._~/-]*") && !o.path().startsWith("//")

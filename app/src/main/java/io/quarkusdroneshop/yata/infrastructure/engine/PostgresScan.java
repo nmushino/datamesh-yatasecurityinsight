@@ -35,7 +35,17 @@ public final class PostgresScan {
     public record Role(String name, String userEnv, String passwordEnv) {}
 
     /** @param read 読んでよい役割。 @param write 書いてよい役割 */
-    public record Table(String name, boolean pii, List<String> read, List<String> write) {}
+    /**
+     * @param columns    列ごとの読んでよい役割 (個人情報の列など)。指定した列だけ確かめる
+     * @param rowLimited 行の制限 (row level security) が効いていないといけない役割
+     */
+    public record Table(String name, boolean pii, List<String> read, List<String> write,
+                        Map<String, List<String>> columns, List<String> rowLimited) {
+
+        public Table(String name, boolean pii, List<String> read, List<String> write) {
+            this(name, pii, read, write, null, null);
+        }
+    }
 
     /**
      * @param undecided 確定した権限の表を使う場合だけ指定する。null でなければ、表にない表も未定にする
@@ -64,6 +74,9 @@ public final class PostgresScan {
                     && DataScan.secret(r.passwordEnv()), "Postgres の役割には name と、YATA_SECRET_ で始まる userEnv と passwordEnv が必要です");
         }
         for (Table t : c.tables()) {
+            require(t.columns() == null || t.columns().size() <= 50 && t.columns().entrySet().stream()
+                    .allMatch(e -> e.getKey().matches("[a-z_][a-z0-9_]{0,62}") && e.getValue() != null),
+                    "columns は「列の名前: 読んでよい役割の一覧」です");
             require(t.name() != null && t.name().matches("[a-z_][a-z0-9_]{0,62}\\.[a-z_][a-z0-9_]{0,62}")
                     && t.read() != null && t.write() != null, "tables には name (スキーマ.表)、read、write が必要です");
         }
@@ -145,7 +158,14 @@ public final class PostgresScan {
                 }
                 reach.addAll(cells);
             }
-            EngineResult r = scan.result(CHECKS, config.tables().stream().map(t -> base + "/" + t.name()).toList());
+            List<String> ids = new ArrayList<>(CHECKS);
+            if (config.tables().stream().anyMatch(t -> t.columns() != null)) {
+                ids.add("PG-AUTHZ-COLUMN");
+            }
+            if (config.tables().stream().anyMatch(t -> t.rowLimited() != null)) {
+                ids.add("PG-AUTHZ-ROW");
+            }
+            EngineResult r = scan.result(ids, config.tables().stream().map(t -> base + "/" + t.name()).toList());
             if (!open.isEmpty()) {
                 r = withUndecided(r, open);
             }
@@ -248,6 +268,64 @@ public final class PostgresScan {
                 .collect(Collectors.joining(".*")));
     }
 
+    private static void columns(DataScan scan, Statement s, Table t, Role role, String location) throws SQLException {
+        for (var column : t.columns().entrySet()) {
+            // 表と列の名前は validate で安全な形に限っている
+            try (ResultSet r = s.executeQuery("SELECT has_column_privilege('" + t.name() + "', '" + column.getKey()
+                    + "', 'SELECT')")) {
+                if (r.next() && r.getBoolean(1) && !column.getValue().contains(role.name())) {
+                    scan.add("PG-AUTHZ-COLUMN", "HIGH", location + "/" + column.getKey(), "読んではいけない列を、利用者が読める",
+                            Map.of("principal", role.name()));
+                }
+            } catch (SQLException e) {
+                if (!"42501".equals(e.getSQLState())) {
+                    throw e;
+                }
+            }
+        }
+    }
+
+    /** 行の制限が、この利用者に効くか。所有者、BYPASSRLS、管理者には効かない。 */
+    private static boolean limited(Connection c, String table) throws SQLException {
+        try (var p = c.prepareStatement("SELECT t.relrowsecurity AND NOT r.rolsuper AND NOT r.rolbypassrls "
+                + "AND (t.relforcerowsecurity OR NOT pg_has_role(current_user, t.relowner, 'USAGE')) "
+                + "FROM pg_class t, pg_roles r WHERE t.oid = to_regclass(?) AND r.rolname = current_user")) {
+            p.setString(1, table);
+            try (ResultSet r = p.executeQuery()) {
+                return r.next() && r.getBoolean(1);
+            }
+        }
+    }
+
+    /** 個人情報らしい名前の列がある表。行の値は読まない。候補なので、人が確かめる。 */
+    public static List<String> piiCandidates(Config config, String ownerToken, Function<String, String> env)
+            throws SQLException {
+        tables(config, ownerToken, env);
+        Role first = config.roles().get(0);
+        String user = env.apply(first.userEnv());
+        String password = env.apply(first.passwordEnv());
+        String ssl = config.sslmode() == null ? "require" : config.sslmode();
+        if (ssl.equals("require") && lacksTls(config, user, password)) {
+            ssl = "disable";
+        }
+        List<String> found = new ArrayList<>();
+        try (Connection c = connect(config, ssl, user, password); Statement s = c.createStatement();
+                ResultSet r = s.executeQuery("SELECT n.nspname || '.' || c.relname, string_agg(a.attname, ', ') "
+                        + "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+                        + "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE a.attnum > 0 AND NOT a.attisdropped "
+                        + "AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname NOT LIKE 'pg\\_%' "
+                        + "AND n.nspname <> 'information_schema' AND a.attname ~* "
+                        + "'(mail|phone|(^|_)tel($|_)|address|birth|(full|first|last)_?name|^name$|card|postal|zip)' "
+                        + "GROUP BY 1 ORDER BY 1 LIMIT 500")) {
+            while (r.next()) {
+                if (safe(r.getString(1))) {
+                    found.add(r.getString(1) + ": " + r.getString(2));
+                }
+            }
+        }
+        return found;
+    }
+
     private static boolean writable(Statement s, String table) throws SQLException {
         // 表の名前は validate で英小文字、数字、_ だけに限っている
         try (ResultSet r = s.executeQuery(
@@ -281,6 +359,12 @@ public final class PostgresScan {
                 if (!mayRead && read) {
                     scan.add(t.pii() ? "PG-PII-REACH" : "PG-AUTHZ-READ", "HIGH", location,
                             t.pii() ? "個人情報のある表を、許可外の利用者が読める" : "許可のない利用者が表を読める", who);
+                }
+                if (t.columns() != null) {
+                    columns(scan, s, t, role, location);
+                }
+                if (t.rowLimited() != null && t.rowLimited().contains(role.name()) && read && !limited(c, t.name())) {
+                    scan.add("PG-AUTHZ-ROW", "HIGH", location, "行の制限が効かない利用者がいる", who);
                 }
                 if (!mayWrite && write) {
                     scan.add("PG-AUTHZ-WRITE", "HIGH", location, "許可のない利用者が表を書き換えられる", who);

@@ -82,6 +82,18 @@ public class PermissionApi {
         }
     }
 
+    @GET
+    @Path("/{name}/pii")
+    public List<String> pii(@PathParam("name") String name) {
+        tables(name);
+        Map<String, Object> target = caller.target(name);
+        try {
+            return PostgresScan.piiCandidates(postgres(target), (String) target.get("ownership_token"), System::getenv);
+        } catch (SQLException e) {
+            throw new BadRequestException("列を読み込めません (" + e.getSQLState() + ")");
+        }
+    }
+
     @POST
     @Path("/{name}")
     public void confirm(@PathParam("name") String name, Matrix matrix) {

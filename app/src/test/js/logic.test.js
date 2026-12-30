@@ -59,3 +59,11 @@ test('到達の一覧: 書き込みを試していない組は、読み取りだ
   const x = Logic.reach({ mayRead: false, mayWrite: false, read: false, write: null });
   assert.deepStrictEqual([x.state, x.label], ['same', '読めない']);
 });
+
+test('HAR から画面と API: ほかのオリジン、クエリ、ログアウトは画面にしない', () => {
+  const e = (url, mimeType, method = 'GET') => ({ request: { url, method }, response: { content: { mimeType } } });
+  const r = Logic.fromHar({ log: { entries: [e('https://a.test/orders?q=secret', 'text/html'),
+    e('https://a.test/api/orders/12', 'application/json'), e('https://a.test/logout', 'text/html'),
+    e('https://other.test/x', 'text/html')] } });
+  assert.deepStrictEqual([r.screens, r.apis, r.excludes], [['/orders'], ['GET /api/orders/{id}'], ['/logout']]);
+});
