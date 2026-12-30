@@ -4,6 +4,12 @@
   <img src="docs/banner.png" alt="Yata Security Insight。DataMesh基盤で利用できるセキュリティ診断ツール" width="100%">
 </p>
 
+<p align="right">
+
+**日本語** | [English](README.en.md)
+
+</p>
+
 Web、API、データ基盤 (Kafka、Postgres、Iceberg) の弱点を、公開前と運用中に確かめる Quarkus 製の診断ツール。
 自分が管理している、または許可を得た環境にだけ使ってください。
 
@@ -15,7 +21,6 @@ Web、API、データ基盤 (Kafka、Postgres、Iceberg) の弱点を、公開�
 - Kafka を中心とするデータメッシュ基盤が、安全であることを確かめるツールがない
 - インテグレーションの間で、データが守られていることを確認できない
 - Web、API、データ基盤を、まとめて検査できるものが見当たらなかった
-- 脆弱性のあるライブラリと、その影響の大きさを示す指標がない
 
 詳しくは [なぜ作ったか](docs/why.md) を見てください。
 
@@ -80,22 +85,43 @@ deploy/podman.sh up
 
 ### ダミーアプリ
 
-起動した後で、次を実行すると、練習用の対象が起動して登録されます。
+`deploy/podman.sh up` の後で、次を実行すると、練習用の対象が起動して、サイト `dummy` に登録されます。
+何を用意するかは、後ろに指定します (省略すると `web`)。
 
 ```bash
 deploy/dummy.sh up
 ```
 
-| 対象 | URL | 内容 |
-|---|---|---|
-| `dummy-bad` | http://localhost:18501 | 弱点あり |
-| `dummy-fixed` | http://localhost:18502 | 直した形 |
-| `dummy-spa` | http://localhost:18503 | `#` で切り替わる画面。弱点あり |
-| `dummy-keycloak` | http://localhost:18504 | Keycloak でログイン |
-| `dummy-public` | http://localhost:18505 | ログインなし。弱点あり |
+```bash
+deploy/dummy.sh up data
+```
 
-利用者は `yata-scan`、パスワードは `yata-local-only` です (ダミーだけの値)。
-MCP、Postgres、Iceberg の練習用は、[診断](docs/testing.md#mcp-サーバの試験) と [データ基盤](docs/data-platform.md#postgres-と-iceberg-の試験) の手順で起動します。
+```bash
+deploy/dummy.sh up kafka
+```
+
+```bash
+deploy/dummy.sh up image
+```
+
+`deploy/dummy.sh up all` は全部、`deploy/dummy.sh scan` は登録したダミーを順に診断します (時間がかかります)。
+`deploy/dummy.sh down` で全部止めます。対象と結果は Yata に残ります。
+
+| 指定 | 対象 | ポート | 内容 |
+|---|---|---|---|
+| `web` | `dummy-bad` / `dummy-fixed` | 18501 / 18502 | 画面の弱点あり / 直した形 |
+| | `dummy-spa` | 18503 | `#` で切り替わる画面。弱点あり |
+| | `dummy-keycloak` | 18504 | Keycloak でログイン |
+| | `dummy-public` | 18505 | ログインなし。弱点あり |
+| `data` | `dummy-pg-bad` / `dummy-pg-fixed` | 18508 / 18509 | 表の権限の漏れ、暗号化なし / 直した形 |
+| | `dummy-iceberg-bad` / `dummy-iceberg-fixed` | 18510 / 18511 | カタログの権限の漏れ / 直した形 (HTTP のため TLS の指摘は残ります) |
+| | `dummy-mcp-bad` / `dummy-mcp-fixed` | 18506 / 18507 | MCP サーバの弱点あり / 直した形 |
+| `kafka` | `dummy-kafka` | 19095 | 試験用の Kafka。全トピックを読める許可がある構成 |
+| `image` | `dummy-image` | 15055 | 試験用のレジストリに置いたイメージ |
+
+- Web の利用者は `yata-scan`、パスワードは `yata-local-only` です。値はすべてダミーだけのものです。
+- Kafka は同時に1つの構成です。`deploy/dummy.sh up kafka clean` で直した形にします。ほかに `no-auth`、`dlq`、`admin-open`、`weak-config`、`default-allow` があります。`keytool` を使います。
+- `data` は `openssl`、`image` は Trivy (診断の時) を使います。初回は、コンテナのイメージを取得します。
 
 ## 使う順番
 

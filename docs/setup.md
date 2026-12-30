@@ -1,5 +1,7 @@
 # 構築と運用
 
+**日本語** | [English](setup.en.md)
+
 ビルド、起動、ログイン、環境変数、ダミー、テストの手順です。
 
 [README に戻る](../README.md)
@@ -44,23 +46,7 @@ deploy/podman.sh up
 
 ### 診断を試すダミー
 
-`deploy/podman.sh up` の後に、次を実行します。5つのダミーが起動し、サイト `dummy` の対象として登録されます。
-
-```bash
-deploy/dummy.sh up
-```
-
-| 対象 | URL | 内容 |
-|---|---|---|
-| `dummy-bad` | http://localhost:18501 | 弱点あり |
-| `dummy-fixed` | http://localhost:18502 | 直した形。指摘は 0 件 |
-| `dummy-spa` | http://localhost:18503 | 弱点あり。`#` の画面があり、`#ghost` は出せない |
-| `dummy-keycloak` | http://localhost:18504 | Keycloak でログイン。指摘は 0 件 |
-| `dummy-public` | http://localhost:18505 | ログインなし。弱点あり |
-
-利用者は `yata-scan`、パスワードは `yata-local-only` です (ダミーだけの値)。
-画面の「今すぐ診断する」で1件ずつ診断できます。`deploy/dummy.sh scan` は5つを順に診断します (10分以上かかります)。
-止めるには `deploy/dummy.sh down` を実行します。対象と結果は Yata に残ります。
+起動と対象の一覧は [README のダミーアプリ](../README.md#ダミーアプリ) を見てください。
 
 ### 影響シミュレーション
 

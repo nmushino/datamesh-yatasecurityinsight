@@ -21,6 +21,8 @@ export YATA_SECRET_DUMMY_DB_USER=shop_app YATA_SECRET_DUMMY_DB_ADMIN=shop_admin 
 export YATA_SECRET_DUMMY_LIMIT_USER=yata-limit-test
 export YATA_SECRET_DUMMY_ADMIN_USER=yata-scan-admin YATA_SECRET_DUMMY_ADMIN_PASSWORD=yata-local-only
 export YATA_AI_MODEL="${YATA_AI_MODEL:-gemma4:12b-it-q4_K_M}"
+# 練習用の Kafka (deploy/dummy.sh up kafka) の鍵のパスワード。ダミーだけで使える
+export YATA_PASSWORD="${YATA_PASSWORD:-$PASS}"
 # ダミー (deploy/dummy.sh) にログインするための値。ダミーだけで使える
 export YATA_SECRET_DUMMY_USER="${YATA_SECRET_DUMMY_USER:-yata-scan}"
 export YATA_SECRET_DUMMY_PASSWORD="${YATA_SECRET_DUMMY_PASSWORD:-$PASS}"

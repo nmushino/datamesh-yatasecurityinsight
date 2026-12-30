@@ -1,5 +1,7 @@
 # データ基盤の試験
 
+**日本語** | [English](data-platform.en.md)
+
 Kafka、Postgres、Iceberg の試験と、権限の設定の説明です。
 
 [README に戻る](../README.md)
@@ -72,7 +74,7 @@ ACL のないトピックを参照できないか、アプリの利用者がク�
 対象の登録で試験の設定を書くと、診断の時に役割ごとに接続して、認証、暗号化、表の権限を確かめます。検証環境の対象だけで登録できます。データは読まず、書き込みもしません (Postgres は読み取り専用で接続して `LIMIT 0` で権限を見ます。Iceberg は参照だけです)。
 
 - 所有の確認: Postgres は `COMMENT ON DATABASE`、Iceberg は設定した名前空間のプロパティ `yata-scan-allowed` に、対象の画面に出る値を置きます。
-- 練習用: `deploy/dummy-db.sh up 値 値` (ポート 18508 と 18509)、`python3 -I dummy/iceberg.py 18510 bad 値のファイル`。
+- 練習用: `deploy/dummy.sh up data` で、Postgres と Iceberg の「弱点あり」と「直した形」を起動して登録します。Kafka は `deploy/dummy.sh up kafka` です。
 
 ## 防御が効くかの追加の確認
 

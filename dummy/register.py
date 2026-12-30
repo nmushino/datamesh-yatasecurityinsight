@@ -9,6 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 BASE = "http://localhost:" + sys.argv[1]
 DATA = pathlib.Path(sys.argv[2])
 SCAN = "--scan" in sys.argv
+KIND = sys.argv[3] if len(sys.argv) > 3 and not sys.argv[3].startswith("--") else "web"
 PASSWORD = "yata-local-only"
 
 
@@ -36,38 +37,85 @@ def call(path, method="GET", body=None):
     return json.loads(text) if text.startswith(("{", "[")) else text
 
 
-patterns = json.loads((ROOT / "patterns.json").read_text())
-known = {t["name"] for t in call("/api/targets")}
-for p in patterns:
-    url = f"http://localhost:{p['port']}"
-    web = {"baseUrl": url, "startPath": "/", "maxMinutes": 3, "screens": [],
-           "excludes": [{"pattern": "/logout", "reason": "ログアウトする"}]}
-    if p["login"] != "none":
-        web["login"] = {"pageUrl": url + "/", "usernameEnv": "YATA_SECRET_DUMMY_USER",
-                        "passwordEnv": "YATA_SECRET_DUMMY_PASSWORD", "loggedInText": "ログイン中", "checkPath": "/"}
-    if p["name"] not in known:
-        call("/api/targets", "POST", {"name": p["name"], "site": "dummy", "environment": "検証", "config": {"web": web}})
-    detail = call("/api/targets/" + p["name"])
+
+
+def secret(name):
+    return "YATA_SECRET_DUMMY_" + name
+
+
+def data_targets():
+    """データ基盤の練習用。弱点ありと直した形の組。"""
+    db_roles = [{"name": n, "userEnv": secret(u), "passwordEnv": secret("DB_PASSWORD")}
+                for n, u in (("一般", "DB_USER"), ("管理者", "DB_ADMIN"))]
+    tables = [{"name": "public.orders", "pii": False, "read": ["一般", "管理者"], "write": ["管理者"]},
+              {"name": "public.customers", "pii": True, "read": ["管理者"], "write": ["管理者"]}]
+    tokens = [{"name": n, "tokenEnv": secret("MCP_" + u)} for n, u in (("管理者", "ADMIN"), ("一般", "USER"))]
+    cold = [{"name": "sales.orders", "pii": False, "read": ["一般", "管理者"]},
+            {"name": "sales.customers", "pii": True, "read": ["管理者"]}]
+    tools = [{"name": "search_orders", "allow": ["一般", "管理者"]}, {"name": "delete_order", "allow": ["管理者"]}]
+    for suffix, step in (("bad", 0), ("fixed", 1)):
+        yield f"dummy-pg-{suffix}", {"postgres": {"host": "localhost", "port": 18508 + step, "database": "shop",
+                                                 "roles": db_roles, "tables": tables}}
+        yield f"dummy-iceberg-{suffix}", {"iceberg": {"baseUrl": f"http://localhost:{18510 + step}",
+                                                     "namespace": "sales", "roles": tokens, "tables": cold}}
+        yield f"dummy-mcp-{suffix}", {"mcp": {"baseUrl": f"http://localhost:{18506 + step}", "path": "/mcp",
+                                             "roles": tokens[::-1], "tools": tools}}
+
+
+def web_targets():
+    for p in json.loads((ROOT / "patterns.json").read_text()):
+        url = f"http://localhost:{p['port']}"
+        web = {"baseUrl": url, "startPath": "/", "maxMinutes": 3, "screens": [],
+               "excludes": [{"pattern": "/logout", "reason": "ログアウトする"}]}
+        if p["login"] != "none":
+            web["login"] = {"pageUrl": url + "/", "usernameEnv": secret("USER"),
+                            "passwordEnv": secret("PASSWORD"), "loggedInText": "ログイン中", "checkPath": "/"}
+        yield p["name"], {"web": web}
+
+
+def register(name, config):
+    if name not in known:
+        call("/api/targets", "POST", {"name": name, "site": "dummy", "environment": "検証", "config": config})
+    detail = call("/api/targets/" + name)
     token = detail.get("ownershipToken") or detail.get("ownership_token") or detail.get("token")
     if not token:
         sys.exit(f"所有確認の値がありません: {sorted(detail)}")
-    (DATA / f"{p['name']}.token").write_text(token)
-    print(f"登録: {p['name']}  {url}  ({p['expect']})")
+    (DATA / f"{name}.token").write_text(token)
+    # イメージは中身が変わると参照も変わる。登録済みの対象は書き換えられない
+    if "image" in config and detail.get("config", {}).get("image", {}).get("ref") != config["image"]["ref"]:
+        print(f"注意: {name} は前のイメージのままです。画面で削除してから、もう一度実行してください")
+    print(f"登録: {name}")
 
-if SCAN:
-    for p in patterns:
-        job = call(f"/api/targets/{p['name']}/jobs", "POST")["id"]
+
+known = {t["name"] for t in call("/api/targets")}
+
+if not SCAN:
+    if KIND == "web":
+        for name, config in web_targets():
+            register(name, config)
+    elif KIND == "data":
+        for name, config in data_targets():
+            register(name, config)
+    elif KIND == "kafka":
+        register("dummy-kafka", {"kafka": {"configFile": "probe.json"}})
+    elif KIND == "image":
+        register("dummy-image", {"image": {"ref": sys.argv[4]}})
+else:
+    for name in sorted(t["name"] for t in call("/api/targets") if t.get("site") == "dummy"):
+        job = call(f"/api/targets/{name}/jobs", "POST")["id"]
         while True:
             found = next(j for j in call("/api/jobs") if j["id"] == job)
             if found["status"] not in ("QUEUED", "RUNNING"):
                 break
             time.sleep(5)
         if found["status"] != "DONE":
-            print(f"{p['name']}: {found['status']} {found.get('message')}", flush=True)
+            print(f"{name}: {found['status']} {found.get('message')}", flush=True)
             continue
         run = call(f"/api/runs/{found['run_id']}")
         checks = run["verdict"]["checks"]
-        print(f"{p['name']}: {run['verdict'].get('status')} 指摘 {len(run['findings'])}",
+        # 前回から直った指摘は、数に入れない
+        found_now = [x["finding"] for x in run["findings"] if x.get("diff") != "resolved"]
+        print(f"{name}: {run.get('outcome')} 指摘 {len(found_now)}",
               {c["id"]: c["status"] for c in checks if c["status"] != "PASSED"}, flush=True)
-        for f in run["findings"]:
-            print("    ", f.get("severity"), f.get("checkId") or f.get("check_id"), f.get("location"))
+        for x in found_now:
+            print("    ", x.get("severity"), x.get("checkId"), x.get("location"))

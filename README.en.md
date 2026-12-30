@@ -1,0 +1,173 @@
+# Yata Security Insight
+
+<p align="center">
+  <img src="docs/banner.png" alt="Yata Security Insight, a security assessment tool for data mesh platforms" width="100%">
+</p>
+
+<p align="right">
+
+[日本語](README.md) | **English**
+
+</p>
+
+A security assessment tool built with Quarkus. It looks for weaknesses in web apps, APIs and data platforms (Kafka, Postgres, Iceberg), both before release and in operation.
+Use it only against environments you manage or have permission to test.
+
+## Why we built it
+
+In a data mesh, protecting screens and APIs is not enough. You need to confirm that **at every place the data passes
+through, people who must not read it really cannot.** We built Yata because of these problems.
+
+- There is no tool that confirms a Kafka-centred data mesh platform is secure
+- There is no way to confirm that data stays protected between integrations
+- We found nothing that inspects web, API and data platforms together
+
+See [Why we built it](docs/why.en.md) for details.
+
+## Features
+
+| Area | Features | Details |
+|---|---|---|
+| Web screens | Safe-mode scan (ZAP), coverage of screens checked, sign-in, screen list from HAR | [Scanning](docs/testing.en.md#scanning-web-screens) |
+| API and MCP | APIs callable by each role, weaknesses in responses, other users' data (BOLA), sign-in attempt and rate limits, MCP tools and descriptions, pinned definitions | [Scanning](docs/testing.en.md#api-test) |
+| Images | Vulnerabilities, end-of-life OS, secrets, signature verification, import of RHACS results (command) | [Verdict](docs/testing.en.md#verdicts-and-reports) |
+| Kafka | Authentication, authorization, TLS, broker settings, reach of personal data, schema compatibility | [Data platforms](docs/data-platform.en.md) |
+| Postgres and Iceberg | Authentication, encryption, table, column and row permissions | [Data platforms](docs/data-platform.en.md#postgres-and-iceberg-tests) |
+| Permission management | Versioned permission table, name patterns, drafts from text, access matrix, data paths, ACL impact, check after revocation | [Data platforms](docs/data-platform.en.md#permission-settings-postgres) |
+| Reports | Verdict, difference from the last run, printable report, library report, impact simulation, JSON / SARIF | [Scanning](docs/testing.en.md) |
+| Operations | Dashboard, scheduled runs, notifications, approval of exclusions, assigned sites, operation log, emergency stop, Japanese / English, CI gate | [Setup and operation](docs/setup.en.md) |
+
+## Requirements
+
+| To use | You need |
+|---|---|
+| Running locally | macOS, Podman (`podman machine`), Java 21, Maven. The database and Keycloak run in Podman; the app runs on the Mac |
+| Web screen scans | The ZAP container (`zaproxy/zap-stable`) |
+| Image scans | Trivy, cosign (signature verification) |
+| Kafka tests | A test cluster, test users and empty topics ([before you run](docs/data-platform.en.md#before-you-run)) |
+| AI assessment and drafts (optional) | Ollama or similar on the same Mac |
+| Tests of the screen logic | Node.js 18 or later |
+
+There is no procedure for deploying to OpenShift yet.
+
+## What is checked in a data mesh
+
+```mermaid
+flowchart LR
+  Y[Yata] -->|screen scan| W[Web screens]
+  Y -->|read as each role| A[API / MCP]
+  Y -->|components and signature| C[Container images]
+  Y -->|authentication, authorization, reach| K[Kafka]
+  Y -->|permissions| P[(Postgres)]
+  Y -->|permissions| I[(Iceberg)]
+  W --> A
+  A --> K
+  A --> P
+  K --> I
+```
+
+| Principle | Meaning |
+|---|---|
+| Keep expected and actual apart | A person decides who may read. Current permissions are never copied into the expected values |
+| Read only by default | The only writes are to topics reserved for Kafka tests (emptied afterwards) |
+| Record what was not checked | Undecided or indeterminate items never count as a pass |
+
+## Getting started
+
+On macOS, run `podman machine start` first.
+
+```bash
+deploy/podman.sh up
+```
+
+Open http://localhost:8400. Stop it with `deploy/podman.sh down` (data is kept).
+For sign-in, environment variables and settings used on every start, see [Setup and operation](docs/setup.en.md).
+
+### Dummy apps
+
+After `deploy/podman.sh up`, the following command starts practice targets and registers them under the site `dummy`.
+The argument selects what to prepare (`web` if omitted).
+
+```bash
+deploy/dummy.sh up
+```
+
+```bash
+deploy/dummy.sh up data
+```
+
+```bash
+deploy/dummy.sh up kafka
+```
+
+```bash
+deploy/dummy.sh up image
+```
+
+`deploy/dummy.sh up all` prepares everything, and `deploy/dummy.sh scan` scans the registered dummies one by one (this takes a while).
+`deploy/dummy.sh down` stops them all. Targets and results stay in Yata.
+
+| Argument | Target | Port | Contents |
+|---|---|---|---|
+| `web` | `dummy-bad` / `dummy-fixed` | 18501 / 18502 | Screens with weaknesses / fixed |
+| | `dummy-spa` | 18503 | Screens switched by `#`, with weaknesses |
+| | `dummy-keycloak` | 18504 | Sign-in with Keycloak |
+| | `dummy-public` | 18505 | No sign-in, with weaknesses |
+| `data` | `dummy-pg-bad` / `dummy-pg-fixed` | 18508 / 18509 | Leaky table permissions, no encryption / fixed |
+| | `dummy-iceberg-bad` / `dummy-iceberg-fixed` | 18510 / 18511 | Leaky catalog permissions / fixed (HTTP, so the TLS finding remains) |
+| | `dummy-mcp-bad` / `dummy-mcp-fixed` | 18506 / 18507 | MCP server with weaknesses / fixed |
+| `kafka` | `dummy-kafka` | 19095 | Test Kafka, with a permission that reads all topics |
+| `image` | `dummy-image` | 15055 | An image in a test registry |
+
+- The web user is `yata-scan` with password `yata-local-only`. All these values are for the dummies only.
+- Kafka runs one variant at a time. `deploy/dummy.sh up kafka clean` gives the fixed one. Others: `no-auth`, `dlq`, `admin-open`, `weak-config`, `default-allow`. Needs `keytool`.
+- `data` uses `openssl`; `image` uses Trivy (at scan time). Container images are downloaded the first time.
+
+## Order of use
+
+The first screen is the Dashboard.
+
+1. Register a target under "Target sites" → "Register a site". Registrations by non-administrators need an administrator's approval.
+2. On the target's screen, place the ownership value on the target and press "Check the connection".
+3. For Postgres, open "Open the permission table", decide who may read, and confirm.
+4. Press "Scan now". Watch progress under "Status" and results under "Reports".
+5. Fix the findings and scan again. Runs can also be scheduled.
+
+## Limitations
+
+- Web screen scans only follow links. No active scanning that sends attack requests.
+- Kafka tests must not be run against production clusters.
+- Authentication of Connect, Bridge and MirrorMaker, NetworkPolicy, encryption at rest and audit logs are not checked.
+- The settings screen creates Kafka configurations for mTLS and SCRAM. Add OAuth by hand.
+- Column and row permissions, BOLA, MCP, Postgres and Iceberg settings are given as JSON when the target is registered. There is no screen to change them later.
+- `deploy/ci/gate.sh` does not work yet where sign-in is enabled. The Tekton task has not been tried on a cluster.
+- Verified only against local practice environments, not against real platforms on OpenShift.
+- Not yet available: importing permissions from a data catalog, importing SARIF from other tools, importing RHACS results from the screen, a recording screen.
+
+## Documentation
+
+| Chapter | Contents |
+|---|---|
+| [Why we built it](docs/why.en.md) | Reasons and principles |
+| [Setup and operation](docs/setup.en.md) | Starting, sign-in, environment variables, ZAP updates, tests |
+| [Running scans and reports](docs/testing.en.md) | Web screens, API, MCP, verdicts |
+| [Data platform tests](docs/data-platform.en.md) | Kafka, Postgres, Iceberg, permission management |
+| [Design](docs/design.md) (Japanese) | Overall design |
+| [Design of import features](docs/design-import.md) (Japanese) | Proposed features |
+
+## References
+
+| Technology | Used for |
+|---|---|
+| [Quarkus](https://quarkus.io/) | The application |
+| [ZAP](https://www.zaproxy.org/docs/) | Web screen scans |
+| [Trivy](https://trivy.dev/), [cosign](https://docs.sigstore.dev/) | Image scans and signatures |
+| [Apache Kafka security](https://kafka.apache.org/documentation/#security) | Kafka tests |
+| [PostgreSQL](https://www.postgresql.org/docs/), [Apache Iceberg REST catalog](https://iceberg.apache.org/) | Data permission tests |
+| [Keycloak](https://www.keycloak.org/documentation) | Sign-in |
+| [Podman](https://podman.io/docs) | Runtime |
+| [SARIF](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) | Result export |
+
+## License
+
+See [LICENSE](LICENSE).

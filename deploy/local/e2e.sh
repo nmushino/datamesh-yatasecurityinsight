@@ -220,7 +220,7 @@ PY
 }
 
 cd "$ROOT"
-mvn -o -q -B package
+[[ -n ${SKIP_BUILD:-} ]] || mvn -o -q -B package
 mkdir -p "$WORK"
 CP="kafka-probe/target/yata-kafka-probe-0.1.0-SNAPSHOT.jar:kafka-probe/target/dependency/*"
 failed=0
