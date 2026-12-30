@@ -6,6 +6,7 @@ import io.quarkusdroneshop.yata.domain.schedule.Cycle;
 import io.quarkusdroneshop.yata.domain.verdict.Kind;
 import io.quarkusdroneshop.yata.domain.verdict.Verdict;
 import io.quarkusdroneshop.yata.infrastructure.data.Db;
+import io.quarkusdroneshop.yata.infrastructure.data.Permissions;
 import io.quarkusdroneshop.yata.model.EngineResult;
 import jakarta.enterprise.context.ApplicationScoped;
 import java.time.temporal.ChronoUnit;
@@ -115,6 +116,8 @@ public class JobRunner {
                     }
                 }
             }
+            // 権限の表を確定してある対象は、その版を期待値にする
+            Permissions.apply(db, target, config);
             Map<String, byte[]> shots = new LinkedHashMap<>();
             List<EngineResult> results = engines.run(target, config, (String) row.get("ownership_token"),
                     (String) row.get("approved_by"), stage -> {

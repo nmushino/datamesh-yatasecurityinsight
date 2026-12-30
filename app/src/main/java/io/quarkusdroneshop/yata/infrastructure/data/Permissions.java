@@ -1,0 +1,46 @@
+package io.quarkusdroneshop.yata.infrastructure.data;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.quarkusdroneshop.yata.domain.permission.Matrix;
+import java.io.IOException;
+import java.util.Map;
+
+/** 確定した権限の表。対象ごとに、版を足して残す。 */
+public final class Permissions {
+
+    private Permissions() {}
+
+    public static String key(String target) {
+        return "permissions:" + target;
+    }
+
+    /** 保存した版の一覧 (古い順)。 */
+    public static JsonNode versions(Db db, String target) {
+        Map<String, Object> row = db.first("SELECT value FROM setting WHERE key = ?", key(target));
+        try {
+            return row == null ? Db.JSON.createArrayNode() : Db.JSON.readTree((String) row.get("value"));
+        } catch (IOException e) {
+            throw new IllegalStateException("権限の表を読めません", e);
+        }
+    }
+
+    /** 確定した版があれば、Postgres の試験の表を置き換える。版がなければ、設定のまま。 */
+    public static void apply(Db db, String target, JsonNode config) {
+        if (!(config.get("postgres") instanceof ObjectNode postgres)) {
+            return;
+        }
+        JsonNode versions = versions(db, target);
+        if (versions.isEmpty()) {
+            return;
+        }
+        Matrix matrix = Db.JSON.convertValue(versions.get(versions.size() - 1).get("matrix"), Matrix.class);
+        var tables = postgres.putArray("tables");
+        matrix.decided().forEach(a -> {
+            var t = tables.addObject().put("name", a.table()).put("pii", a.pii());
+            a.read().forEach(t.putArray("read")::add);
+            a.write().forEach(t.putArray("write")::add);
+        });
+        matrix.undecided().forEach(postgres.putArray("undecided")::add);
+    }
+}

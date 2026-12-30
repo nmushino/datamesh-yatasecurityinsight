@@ -109,6 +109,7 @@ public class AdminApi {
         for (String table : new String[] {"schedule", "job", "exclusion", "notification", "finding", "run"}) {
             db.update("DELETE FROM " + table + " WHERE target = ?", name);
         }
+        db.update("DELETE FROM setting WHERE key IN (?, ?)", "apitest:" + name, "permissions:" + name);
         db.update("DELETE FROM target WHERE name = ?", name);
         db.audit(caller.name(), "対象の削除", name, null);
     }
@@ -143,6 +144,9 @@ public class AdminApi {
             values.add(name);
         }
         db.query(sql.append(" SELECT 1 AS x").toString(), values.toArray());
+        for (String prefix : new String[] {"apitest:", "permissions:"}) {
+            db.update("UPDATE setting SET key = ? WHERE key = ?", prefix + to, prefix + name);
+        }
         db.audit(caller.name(), "対象の名前の変更", to, "変更前: " + name);
     }
 

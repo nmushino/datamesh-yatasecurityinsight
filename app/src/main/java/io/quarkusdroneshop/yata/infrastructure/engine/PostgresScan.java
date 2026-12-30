@@ -2,15 +2,21 @@ package io.quarkusdroneshop.yata.infrastructure.engine;
 
 import static io.quarkusdroneshop.yata.infrastructure.engine.DataScan.require;
 
+import io.quarkusdroneshop.yata.model.CheckResult;
 import io.quarkusdroneshop.yata.model.EngineResult;
+import io.quarkusdroneshop.yata.model.Status;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Postgres に役割ごとに接続して、認証、暗号化、権限を確かめる。
@@ -27,8 +33,14 @@ public final class PostgresScan {
     /** @param read 読んでよい役割。 @param write 書いてよい役割 */
     public record Table(String name, boolean pii, List<String> read, List<String> write) {}
 
+    /** @param undecided 確定した権限の表を使う場合だけ指定する。null でなければ、表にない表も未定にする */
     public record Config(String host, int port, String database, String sslmode, List<Role> roles,
-                         List<Table> tables) {}
+                         List<Table> tables, List<String> undecided) {
+
+        public Config(String host, int port, String database, String sslmode, List<Role> roles, List<Table> tables) {
+            this(host, port, database, sslmode, roles, tables, null);
+        }
+    }
 
     private PostgresScan() {}
 
@@ -65,10 +77,8 @@ public final class PostgresScan {
                 ssl = "disable";
             }
             // 所有の確認。データベースの説明 (COMMENT) に、所有確認の値を置く
-            try (Connection c = connect(config, ssl, user, password); Statement s = c.createStatement();
-                 ResultSet r = s.executeQuery("SELECT shobj_description(oid, 'pg_database') FROM pg_database "
-                         + "WHERE datname = current_database()")) {
-                require(r.next() && String.valueOf(r.getString(1)).contains(ownerToken), "対象の所有を確認できません");
+            try (Connection c = connect(config, ssl, user, password)) {
+                require(owned(c, ownerToken), "対象の所有を確認できません");
             }
             if (connects(config, ssl, user, null)) {
                 scan.add("PG-AUTH-NONE", "HIGH", base, "パスワードなしで Postgres に接続できる", Map.of());
@@ -92,11 +102,73 @@ public final class PostgresScan {
                     scan.unverified.add(role.name() + " で確かめられません (" + e.getSQLState() + ")");
                 }
             }
-            return scan.result(CHECKS, config.tables().stream().map(t -> base + "/" + t.name()).toList());
+            EngineResult result = scan.result(CHECKS,
+                    config.tables().stream().map(t -> base + "/" + t.name()).toList());
+            if (config.undecided() == null) {
+                return result;
+            }
+            Set<String> open = new TreeSet<>(config.undecided());
+            Set<String> listed = config.tables().stream().map(Table::name).collect(Collectors.toSet());
+            try (Connection c = connect(config, ssl, user, password)) {
+                tables(c).stream().filter(t -> !listed.contains(t)).forEach(open::add);
+            }
+            return open.isEmpty() ? result : withUndecided(result, open);
         } catch (SQLException e) {
             return scan.failed(CHECKS, "Postgres の試験を実行できません (" + e.getSQLState() + ")");
         } catch (IllegalArgumentException e) {
             return scan.failed(CHECKS, "Postgres の試験を実行できません: " + e.getMessage());
+        }
+    }
+
+    /** 権限が未定の表があるときは、表の権限の確認を合格にしない。 */
+    private static EngineResult withUndecided(EngineResult r, Set<String> open) {
+        String reason = "権限が未定の表があります: " + String.join(", ", open.stream().limit(10).toList())
+                + (open.size() > 10 ? " ほか " + (open.size() - 10) : "");
+        var checks = r.checks().stream().map(c -> c.status() == Status.PASSED
+                && List.of("PG-AUTHZ-READ", "PG-AUTHZ-WRITE", "PG-PII-REACH").contains(c.id())
+                        ? new CheckResult(c.id(), Status.ERROR, reason) : c).toList();
+        return new EngineResult(r.engine(), r.engineVersion(), r.feedDate(), r.mode(), r.startedAt(), checks,
+                r.findings(), r.scope(), r.subjects());
+    }
+
+    /** 表の名前の一覧。権限は読まない。 */
+    public static List<String> tables(Config config, String ownerToken, Function<String, String> env)
+            throws SQLException {
+        validate(config);
+        Role first = config.roles().get(0);
+        String user = env.apply(first.userEnv());
+        String password = env.apply(first.passwordEnv());
+        require(user != null && password != null, first.name() + " の利用者名かパスワードがありません");
+        String ssl = config.sslmode() == null ? "require" : config.sslmode();
+        if (ssl.equals("require") && lacksTls(config, user, password)) {
+            ssl = "disable";
+        }
+        try (Connection c = connect(config, ssl, user, password)) {
+            require(owned(c, ownerToken), "対象の所有を確認できません");
+            return tables(c);
+        }
+    }
+
+    private static List<String> tables(Connection c) throws SQLException {
+        List<String> names = new ArrayList<>();
+        // pg_catalog から読むので、権限のない表の名前も出る
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery(
+                "SELECT n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                        + "WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname NOT LIKE 'pg\\_%' "
+                        + "AND n.nspname <> 'information_schema' ORDER BY 1 LIMIT 500")) {
+            while (r.next()) {
+                if (r.getString(1).matches("[a-z_][a-z0-9_]{0,62}\\.[a-z_][a-z0-9_]{0,62}")) {
+                    names.add(r.getString(1));
+                }
+            }
+        }
+        return names;
+    }
+
+    private static boolean owned(Connection c, String ownerToken) throws SQLException {
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery(
+                "SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = current_database()")) {
+            return r.next() && String.valueOf(r.getString(1)).contains(ownerToken);
         }
     }
 

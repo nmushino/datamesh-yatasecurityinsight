@@ -177,6 +177,11 @@ public final class Report {
             term(h, "根拠", evidence.entrySet().stream().map(e -> e.getKey() + ": " + e.getValue())
                     .collect(Collectors.joining("、")));
         }
+        // 番号の形を確かめてから、そのまま URL に入れる
+        if (f.evidence().get("cve") instanceof String cve && cve.matches("CVE-\\d{4}-\\d{4,}")) {
+            h.append("<dt>参照</dt><dd><a href=\"https://nvd.nist.gov/vuln/detail/").append(cve)
+                    .append("\" target=\"_blank\" rel=\"noopener noreferrer\">NVD: ").append(cve).append("</a></dd>");
+        }
         h.append("</dl><table><tr><th>該当する場所</th><th style=\"width:14%\">差分</th></tr>");
         g.places().forEach(p -> row(h, p[0], p[1]));
         h.append("</table></div></div>");

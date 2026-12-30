@@ -6,7 +6,7 @@ function h(tag, attrs, ...children) {
     if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v);
   }
-  e.append(...children.flat().filter(c => c != null && c !== false));
+  e.append(...children.flat(Infinity).filter(c => c != null && c !== false));
   return e;
 }
 
@@ -62,6 +62,10 @@ const duration = s => s < 60 ? `${Math.round(s)}秒` : `${Math.floor(s / 60)}分
 const time = t => t ? new Date(t).toLocaleString('ja-JP') : '-';
 const badge = s => h('span', { class: 's ' + s }, SEVERITY[s] || s);
 const link = (href, text) => h('a', { href }, text);
+// CVE 番号は、NVD の説明へのリンクにする。ほかの形の番号は文字のまま
+const cveRef = id => /^CVE-\d{4}-\d{4,}$/.test(id || '')
+  ? h('a', { href: 'https://nvd.nist.gov/vuln/detail/' + id, target: '_blank', rel: 'noopener noreferrer', title: 'NVD' }, id)
+  : id || '-';
 const toneOf = o => ['FAIL', 'REFERENCE_PROBLEM'].includes(o) ? 'bad' : ['PASS', 'REFERENCE_OK'].includes(o) ? 'good' : 'unknown';
 // 判定の表示。色とアイコンで良し悪しを示し、手元モードの結果は「参考」の札を添える
 const verdictBadge = o => {
@@ -379,6 +383,8 @@ const pages = {
         await api(`/admin/targets/${t.name}/screenshots`, 'PUT', { on: !t.config.web.screenshots });
         await render();
       }, t.config.web.screenshots ? 'danger' : 'primary'))),
+    t.config.postgres && card('権限の設定', h('p', { class: 'muted' }, '役割ごとに読んでよい表を決めて、診断の期待値にします。'),
+      h('p', {}, link('#permissions/' + t.name, '権限の表を開く'))),
     me.admin && card('対象の名前を変える', form([field('新しい名前 (英小文字、数字、-)', 'name', { value: t.name, maxlength: '63' })],
       '名前を変える', async v => { await api(`/admin/targets/${t.name}/name`, 'PUT', { name: v.name }); location.hash = '#target/' + v.name; })),
     card('これまでの結果', reportTable(t.runs, (await api('/jobs')).filter(j => j.target === t.name), false))];
@@ -449,8 +455,9 @@ const pages = {
       ...screenCards(r),
       card('指摘', h('div', { class: 'findings' }, table(['重要度', '指摘', '場所', '差分', '担当', '期限'], rows.map(f => [
         badge(f.finding.severity),
-        link(`#finding/${r.id}/${f.engine}/${f.finding.fingerprint}`, f.finding.summary +
-          (f.finding.evidence.cve ? ' ' + f.finding.evidence.cve : f.finding.evidence.rule ? ': ' + f.finding.evidence.rule : '')),
+        [link(`#finding/${r.id}/${f.engine}/${f.finding.fingerprint}`, f.finding.summary +
+          (!f.finding.evidence.cve && f.finding.evidence.rule ? ': ' + f.finding.evidence.rule : '')),
+          f.finding.evidence.cve && [' ', cveRef(f.finding.evidence.cve)]],
         f.finding.location, DIFF[f.diff] + (f.exclusion && f.exclusion.status === 'APPROVED' ? ' (除外)' : ''),
         f.record && f.record.assignee || '-', f.record && f.record.due || '-']), '指摘はありません'))),
       covered && covered.missed.length > 0 && card('調べられなかった画面', h('ul', {}, covered.missed.map(m => h('li', {}, m)))),
@@ -468,7 +475,7 @@ const pages = {
     return [title(f.finding.summary, h('a', { class: 'button', href: '#runs/' + r.id }, '結果へ戻る')),
       card(null, table(['項目', '内容'], [['重要度', badge(f.finding.severity)], ['場所', f.finding.location],
         ['確認', f.finding.checkId], ['エンジン', engine],
-        ...Object.entries(f.finding.evidence).map(([k, v]) => [k, String(v)]),
+        ...Object.entries(f.finding.evidence).map(([k, v]) => [k, k === 'cve' ? cveRef(String(v)) : String(v)]),
         ['状態', f.record ? STATUS[f.record.status] : '-'], ['期限', f.record && f.record.due || '-']])),
       r.operates && advice(r.id, fingerprint),
       r.operates && card('担当', form([field('担当者', 'assignee', { value: f.record && f.record.assignee })], '記録する',
@@ -507,7 +514,7 @@ const pages = {
       fixed: [...new Set(list.map(c => c.fixed).filter(Boolean))],
       due: list.map(c => c.due).filter(Boolean).sort()[0] }))
       .sort((a, b) => a.level - b.level || b.count[0] - a.count[0] || b.list.length - a.list.length);
-    const ids = list => { const all = list.map(c => c.cve).filter(Boolean); return all.length > 3 ? `${all.slice(0, 3).join('、')} ほか ${all.length - 3}件` : all.join('、') || '-'; };
+    const ids = list => { const all = list.map(c => c.cve).filter(Boolean); return all.length ? [all.slice(0, 3).map((id, i) => [i ? '、' : '', cveRef(id)]), all.length > 3 ? ` ほか ${all.length - 3}件` : ''] : '-'; };
     return [title('ライブラリレポート'),
       parts.length ? card(null, h('div', { class: 'counts' }, h('span', {}, '部品', h('b', {}, parts.length)),
         order.map((s, i) => h('span', { class: 'n' + s }, SEVERITY[s], h('b', {}, parts.reduce((n, p) => n + p.count[i], 0)))))) : null,
@@ -555,7 +562,7 @@ const pages = {
         Loss.LIBRARIES.map(([name, cve, score, status, fixed, when, flags, reachable]) => {
           const on = [...flags, ...(reachable && state.conditions.net.on ? ['net'] : [])];
           const r = Loss.calc(state, 1, on.reduce((a, k) => a + Number(state.conditions[k].points || 0), 0));
-          return [h('span', {}, h('b', {}, name), ' ', cve), score, status, fixed, when, Loss.percent(r.pu),
+          return [h('span', {}, h('b', {}, name), ' ', cveRef(cve)), score, status, fixed, when, Loss.percent(r.pu),
             h('b', { class: r.net >= 0 ? 'gain' : 'lose' }, Loss.signed(r.net)),
             h('button', { type: 'button', onclick: () => apply(flags) }, '入れる')];
         })));
@@ -587,7 +594,7 @@ const pages = {
 
     // 部品の検査で見つけた脆弱性。悪用の状況は調べていないので、条件は自分で選ぶ
     const found = () => card('診断で見つかった脆弱性', table(['重要度', '部品', 'CVE', '対象'],
-      components.slice(0, 50).map(c => [badge(c.severity), c.component || '-', c.cve || '-', link('#target/' + c.target, c.target)]),
+      components.slice(0, 50).map(c => [badge(c.severity), c.component || '-', cveRef(c.cve), link('#target/' + c.target, c.target)]),
       'ライブラリレポートに指摘はありません (イメージの対象を診断すると出ます)'),
     h('p', { class: 'muted' }, '悪用の状況 (KEV、EPSS) は自動では調べません。CVE を確かめて、下の条件を選んでください。'));
 

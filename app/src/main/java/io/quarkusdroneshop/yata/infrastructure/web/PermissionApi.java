@@ -1,0 +1,95 @@
+package io.quarkusdroneshop.yata.infrastructure.web;
+
+import io.quarkusdroneshop.yata.domain.permission.Matrix;
+import io.quarkusdroneshop.yata.infrastructure.data.Db;
+import io.quarkusdroneshop.yata.infrastructure.data.Permissions;
+import io.quarkusdroneshop.yata.infrastructure.engine.PostgresScan;
+import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.StreamSupport;
+
+/** 権限の表の読み書き。確定は管理者だけ。 */
+@Path("/api/permissions")
+public class PermissionApi {
+
+    private final Db db;
+    private final Caller caller;
+
+    PermissionApi(Db db, Caller caller) {
+        this.db = db;
+        this.caller = caller;
+    }
+
+    @GET
+    @Path("/{name}")
+    public Map<String, Object> saved(@PathParam("name") String name) {
+        PostgresScan.Config config = postgres(caller.target(name));
+        var versions = Permissions.versions(db, name);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("roles", config.roles().stream().map(PostgresScan.Role::name).toList());
+        result.put("configured", config.tables());
+        result.put("version", versions.size());
+        // JsonNode のままでは返せないので、Map に直す
+        result.put("latest", versions.isEmpty() ? null
+                : Db.JSON.convertValue(versions.get(versions.size() - 1), Map.class));
+        return result;
+    }
+
+    @GET
+    @Path("/{name}/tables")
+    public List<String> tables(@PathParam("name") String name) {
+        caller.admin();
+        Map<String, Object> target = caller.target(name);
+        if (!"検証".equals(target.get("environment")) || !"ACTIVE".equals(target.get("status")) || db.stopped()) {
+            throw new BadRequestException("表の読み込みは、承認された検証環境の対象だけで、緊急停止中でないときに使えます");
+        }
+        try {
+            return PostgresScan.tables(postgres(target), (String) target.get("ownership_token"), System::getenv);
+        } catch (SQLException e) {
+            throw new BadRequestException("表を読み込めません (" + e.getSQLState() + ")");
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+    }
+
+    @POST
+    @Path("/{name}")
+    public void confirm(@PathParam("name") String name, Matrix matrix) {
+        caller.admin();
+        PostgresScan.Config config = postgres(caller.target(name));
+        if (matrix == null) {
+            throw new BadRequestException("権限の表がありません");
+        }
+        try {
+            matrix.check(config.roles().stream().map(PostgresScan.Role::name).collect(Collectors.toSet()));
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+        var versions = Db.JSON.createArrayNode();
+        StreamSupport.stream(Permissions.versions(db, name).spliterator(), false).forEach(versions::add);
+        versions.addObject().put("version", versions.size())
+                .put("at", OffsetDateTime.now().truncatedTo(ChronoUnit.SECONDS).toString()).put("by", caller.name())
+                .set("matrix", Db.JSON.valueToTree(matrix));
+        db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                Permissions.key(name), versions.toString());
+        db.audit(caller.name(), "権限の表の確定", name, "版 " + versions.size());
+    }
+
+    private PostgresScan.Config postgres(Map<String, Object> target) {
+        var config = Db.tree(target.get("config")).get("postgres");
+        if (config == null) {
+            throw new BadRequestException("権限の表は、今は Postgres の対象だけで使えます");
+        }
+        return Db.JSON.convertValue(config, PostgresScan.Config.class);
+    }
+}
