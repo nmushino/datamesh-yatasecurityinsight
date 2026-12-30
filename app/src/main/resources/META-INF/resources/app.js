@@ -463,7 +463,8 @@ const pages = {
     const tone = toneOf(r.outcome);
     return [title(r.name || r.target + ' の診断レポート',
         h('a', { class: 'button primary', href: `/api/runs/${r.id}/report.html`, target: '_blank', rel: 'noopener' }, 'レポート (印刷で PDF)'),
-        h('a', { class: 'button', href: `/api/runs/${r.id}/report.json` }, 'JSON')),
+        h('a', { class: 'button', href: `/api/runs/${r.id}/report.json` }, 'JSON'),
+        h('a', { class: 'button', href: `/api/runs/${r.id}/report.sarif` }, 'SARIF')),
       r.operates && card('レポートの名前', form([field('名前 (空にすると元の表示)', 'name', { value: r.name, maxlength: '100' })],
         '名前を付ける', v => api(`/runs/${r.id}/name`, 'PUT', { name: v.name }))),
       r.name && h('p', {}, `対象: ${r.target}`),
@@ -474,6 +475,9 @@ const pages = {
         ['HIGH', 'MEDIUM', 'LOW'].map(s => h('span', { class: v.severityCounts[s] ? 'n' + s : null }, SEVERITY[s], h('b', {}, v.severityCounts[s]))),
         Object.entries(DIFF).map(([k, t]) => h('span', {}, t, h('b', {}, count(k)))))),
       r.operates && rows.length > 0 && advice(r.id),
+      r.operates && r.results.some(x => x.engine === 'mcp-probe' && x.subjects.length) && card('MCP のツールの定義',
+        h('p', { class: 'muted' }, 'この結果の定義を承認すると、次の診断から、定義が変わったツールと増えたツールを指摘します。'),
+        form([], 'この定義を承認する', () => api(`/runs/${r.id}/mcp-pin`, 'POST'))),
       ...screenCards(r),
       card('指摘', h('div', { class: 'findings' }, table(['重要度', '指摘', '場所', '差分', '担当', '期限'], rows.map(f => [
         badge(f.finding.severity),

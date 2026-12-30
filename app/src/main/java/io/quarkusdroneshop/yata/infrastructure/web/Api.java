@@ -361,6 +361,41 @@ public class Api {
         return Report.decorate((String) run.get("report"), (String) run.get("name"));
     }
 
+    /** ほかの道具で読める形 (SARIF 2.1.0)。 */
+    @GET
+    @Path("/runs/{id}/report.sarif")
+    public Response sarif(@PathParam("id") long id) {
+        Map<String, Object> run = runRow(id);
+        return Response.ok(Sarif.of(Db.tree(run.get("diff")))).type("application/sarif+json")
+                .header("Content-Disposition", "attachment; filename=yata-run-" + id + ".sarif").build();
+    }
+
+    /** この結果で見えた MCP のツールの定義を、承認した定義にする。 */
+    @POST
+    @Path("/runs/{id}/mcp-pin")
+    public Map<String, Object> pin(@PathParam("id") long id) {
+        caller.admin();
+        Map<String, Object> run = runRow(id);
+        Map<String, List<String>> pins = new LinkedHashMap<>();
+        for (JsonNode result : Db.tree(run.get("results"))) {
+            if ("mcp-probe".equals(result.path("engine").asText())) {
+                result.path("subjects").forEach(x -> {
+                    String[] pair = x.asText().split(" ", 2);
+                    pins.computeIfAbsent(pair[0], k -> new ArrayList<>()).add(pair[1]);
+                });
+            }
+        }
+        if (pins.isEmpty()) {
+            throw new BadRequestException("この結果には、MCP のツールの定義がありません");
+        }
+        String target = (String) run.get("target");
+        db.update("DELETE FROM setting WHERE key = ?", "mcppin:" + target);
+        db.update("INSERT INTO setting (key, value) VALUES (?, ?)", "mcppin:" + target,
+                Db.JSON.valueToTree(pins).toString());
+        db.audit(caller.name(), "MCP のツールの定義の承認", target, pins.size() + " 件");
+        return Map.of("tools", pins.size());
+    }
+
     @GET
     @Path("/runs/{id}/report.json")
     public Response json(@PathParam("id") long id) {

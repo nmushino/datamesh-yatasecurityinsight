@@ -7,6 +7,12 @@ import io.quarkusdroneshop.yata.model.CheckResult;
 import io.quarkusdroneshop.yata.model.EngineResult;
 import io.quarkusdroneshop.yata.model.Finding;
 import io.quarkusdroneshop.yata.model.Status;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import java.util.TreeSet;
+import java.util.Set;
+import java.util.HexFormat;
+import java.security.NoSuchAlgorithmException;
+import java.security.MessageDigest;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -46,7 +52,13 @@ public final class McpScan {
     public record Tool(String name, List<String> allow) {}
 
     /** @param tools 期待するツール。allow は一覧に見えてよい役割 */
-    public record Config(String baseUrl, String path, List<Role> roles, List<Tool> tools) {}
+    public record Config(String baseUrl, String path, List<Role> roles, List<Tool> tools,
+                         Map<String, List<String>> pins) {
+
+        public Config(String baseUrl, String path, List<Role> roles, List<Tool> tools) {
+            this(baseUrl, path, roles, tools, null);
+        }
+    }
 
     private McpScan() {}
 
@@ -99,6 +111,7 @@ public final class McpScan {
 
         Map<String, Finding> findings = new LinkedHashMap<>();
         List<String> unverified = new ArrayList<>();
+        Set<String> seen = new TreeSet<>();
         List<Role> roles = new ArrayList<>(List.of(new Role(ANONYMOUS, null)));
         roles.addAll(config.roles());
         for (Role role : roles) {
@@ -127,6 +140,12 @@ public final class McpScan {
                 String name = tool.path("name").asText().replaceAll("[^A-Za-z0-9._/-]", "?");
                 name = name.substring(0, Math.min(100, name.length()));
                 String location = "mcp://tool/" + name;
+                // 承認した定義 (ハッシュ値) と違えば指摘する。説明文そのものは残さない
+                String digest = digest(tool);
+                seen.add(name + " " + digest);
+                if (config.pins() != null && !config.pins().getOrDefault(name, List.of()).contains(digest)) {
+                    add(findings, "MCP-TOOLS", "HIGH", location, "承認した後に MCP のツールの定義が変わった", Map.of());
+                }
                 List<String> may = allowed.get(name);
                 if (may == null) {
                     add(findings, "MCP-TOOLS", "MEDIUM", location, "期待にない MCP のツールがある", Map.of());
@@ -155,7 +174,18 @@ public final class McpScan {
                     : new CheckResult(id, Status.ERROR, String.join("、", unverified));
         }).toList();
         return new EngineResult(ENGINE, "1", null, mode, started, checks, found,
-                List.of("mcp://" + base.getAuthority() + config.path()), List.of());
+                List.of("mcp://" + base.getAuthority() + config.path()), List.copyOf(seen));
+    }
+
+    /** キーの順に依存しない、ツールの定義のハッシュ値。 */
+    static String digest(JsonNode tool) {
+        try {
+            var sorted = JSON.writer(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                    .writeValueAsBytes(JSON.treeToValue(tool, Object.class));
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(sorted));
+        } catch (IOException | NoSuchAlgorithmException e) {
+            throw new IllegalArgumentException("ツールの定義を読めません");
+        }
     }
 
     private static void add(Map<String, Finding> findings, String check, String severity, String location,

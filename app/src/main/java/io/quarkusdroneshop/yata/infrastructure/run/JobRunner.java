@@ -23,6 +23,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.HashSet;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -118,6 +119,13 @@ public class JobRunner {
             }
             // 権限の表を確定してある対象は、その版を期待値にする
             Permissions.apply(db, target, config);
+            // MCP のツールの定義を承認してあれば、比べる
+            if (config.has("mcp")) {
+                Map<String, Object> pins = db.first("SELECT value FROM setting WHERE key = ?", "mcppin:" + target);
+                if (pins != null) {
+                    ((ObjectNode) config.path("mcp")).set("pins", Db.JSON.readTree((String) pins.get("value")));
+                }
+            }
             Map<String, byte[]> shots = new LinkedHashMap<>();
             List<EngineResult> results = engines.run(target, config, (String) row.get("ownership_token"),
                     (String) row.get("approved_by"), stage -> {
@@ -146,6 +154,7 @@ public class JobRunner {
                 }
             }
             Integer before = coverage(target);
+            Set<String> reachBefore = reached(target);
             Evaluator.Evaluation evaluation = evaluator.evaluate(target, kinds, results);
             // 画面キャプチャは、対象ごとに最新の1回分だけ残す
             db.update("DELETE FROM screenshot WHERE run_id IN (SELECT id FROM run WHERE target = ?)", target);
@@ -153,6 +162,7 @@ public class JobRunner {
                     evaluation.run(), path, png));
             finish(id, "DONE", null, evaluation.run());
             notifyOf(target, evaluation, before, results);
+            notifyWidened(target, evaluation.run(), reachBefore, results);
         } catch (IOException | SQLException | RuntimeException e) {
             boolean stopped = db.stopped();
             // 例外の文は画面に出るので、長さを限る
@@ -218,6 +228,44 @@ public class JobRunner {
             }
         }
         return null;
+    }
+
+    /** 直前の診断で届いた組。到達の一覧がない場合は null。 */
+    private Set<String> reached(String target) {
+        Map<String, Object> row = db.first("SELECT results FROM run WHERE target = ? ORDER BY id DESC LIMIT 1", target);
+        if (row == null) {
+            return null;
+        }
+        Set<String> out = new HashSet<>();
+        boolean listed = false;
+        for (JsonNode result : Db.tree(row.get("results"))) {
+            for (JsonNode c : result.path("reach")) {
+                listed = true;
+                String cell = c.path("resource").asText() + "\n" + c.path("role").asText();
+                if (c.path("read").asBoolean()) {
+                    out.add(cell + "\nread");
+                }
+                if (c.path("write").asBoolean()) {
+                    out.add(cell + "\nwrite");
+                }
+            }
+        }
+        return listed ? out : null;
+    }
+
+    /** 前回より届く範囲が増えたら、件数だけを知らせる。合否とは別。 */
+    private void notifyWidened(String target, Long run, Set<String> before, List<EngineResult> results) {
+        if (before == null) {
+            return;
+        }
+        long gained = results.stream().flatMap(r -> r.reach().stream()).mapToLong(c -> {
+            String cell = c.resource() + "\n" + c.role();
+            return (Boolean.TRUE.equals(c.read()) && !before.contains(cell + "\nread") ? 1 : 0)
+                    + (Boolean.TRUE.equals(c.write()) && !before.contains(cell + "\nwrite") ? 1 : 0);
+        }).sum();
+        if (gained > 0) {
+            notify(target, target + ": 前回より届く範囲が " + gained + " 件増えました", run);
+        }
     }
 
     /** 通知には件数とリンクだけを書く。 */
