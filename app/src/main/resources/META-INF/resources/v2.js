@@ -181,7 +181,7 @@ const testPages = {
     };
     const KINDS = { cors: ['HIGH', '他のサイトからの読み取りを許可している'], pii: ['MEDIUM', '個人情報らしい値を返す (必要か確かめる)'],
       error: ['MEDIUM', 'エラーに内部の情報が出る'], cache: ['LOW', 'ログイン後の応答が保存される'], nosniff: ['LOW', '種類の推測を止める指定がない'] };
-    const edit = h('textarea', { rows: '14', 'aria-label': '試験する API (JSON)' }, JSON.stringify(plan, null, 2));
+    const edit = h('textarea', { rows: '14', 'aria-label': '確認する API (JSON)' }, JSON.stringify(plan, null, 2));
     // OpenAPI の参照 (GET) の API を、入力欄に足す。{id} などがあるものは、実際の値が要るので足さない
     const spec = h('input', { type: 'file', accept: '.json,application/json', 'aria-label': 'OpenAPI (JSON)', onchange: act(async () => {
       if (!spec.files.length) return;
@@ -194,10 +194,10 @@ const testPages = {
     return [card('対象', picker, result && h('p', { class: 'muted' }, `最後に試した時刻 ${time(result.at)} (${result.by})`),
         me.admin && h('div', { class: 'actions' }, button('試す (参照だけ)', async () => { await api(`/apitest/${name}/run`, 'POST'); }, 'primary'))),
       card('API と役割', h('p', { class: 'muted' }, '参照 (GET) だけで呼び、呼べたかどうかを期待と比べます。この対象を「診断」すると同じ試験も行い、指摘と判定に入ります。「試す」の結果は、このタブに出るだけです。'),
-        h('div', { class: 'matrix left' }, table(['API', ...names], plan.apis.map(a => [a.path, ...names.map(n => cell(a, n))]), '試験する API がまだありません'))),
+        h('div', { class: 'matrix left' }, table(['API', ...names], plan.apis.map(a => [a.path, ...names.map(n => cell(a, n))]), '確認する API がまだありません'))),
       result && card('応答の弱点', weaknessList(result.issues, KINDS)),
-      me.admin ? card('試験する API', h('p', { class: 'muted' }, 'allow には呼べてよい役割の名前を書きます (未ログインも書けます)。利用者名、パスワード、トークンは、YATA_SECRET_ で始まる環境変数の名前で指定します。参照で値が変わる API は入れないでください。「診断」の時の追加の確認は、loginLimit (ログインの失敗の制限)、rateLimit (呼び出しの制限)、logout (ログアウト後のセッション) に書きます。loginLimit には、ロックされてもよい試験用の利用者名を使います。'),
-        h('label', {}, 'OpenAPI から足す (JSON)', spec), edit,
+      me.admin ? card('確認する API', h('p', { class: 'muted' }, 'allow には呼べてよい役割の名前を書きます (未ログインも書けます)。利用者名、パスワード、トークンは、YATA_SECRET_ で始まる環境変数の名前で指定します。参照で値が変わる API は入れないでください。「診断」の時の追加の確認は、loginLimit (ログインの失敗の制限)、rateLimit (呼び出しの制限)、logout (ログアウト後のセッション) に書きます。loginLimit には、ロックされてもよい試験用の利用者名を使います。'),
+        h('label', {}, 'OpenAPI から足す (JSON)', spec), h('div', { class: 'gap' }, edit),
         h('div', { class: 'actions' }, button('保存する', async () => { await api('/admin/apitest/' + name, 'PUT', JSON.parse(edit.value)); }, 'primary'))) : null];
   },
 
