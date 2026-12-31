@@ -49,13 +49,13 @@ async function main() {
       {method: request.method(), path: url.pathname, document, status: response.status()});
   });
   context.on('dialog', () => {});
-  await (await context.newPage()).goto(START.href).catch(() => {});
 
   // 結果はコンテナの中からだけ読める (podman exec)
   http.createServer((req, res) => {
     res.writeHead(200, {'Content-Type': 'application/json'});
     res.end(JSON.stringify([...seen.values()]));
   }).listen(8090, '127.0.0.1');
+  (await context.newPage()).goto(START.href).catch(() => {});
   setTimeout(() => process.exit(0), MAX_MILLIS);
 }
 main().catch(e => { console.error(String(e.message || e).split('\n')[0]); process.exit(1); });

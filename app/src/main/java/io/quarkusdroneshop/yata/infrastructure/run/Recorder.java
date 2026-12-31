@@ -5,7 +5,11 @@ import io.quarkusdroneshop.yata.infrastructure.engine.Containers;
 import jakarta.enterprise.context.ApplicationScoped;
 import java.io.IOException;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -48,7 +52,34 @@ public class Recorder {
                     + "podman build -t localhost/yata-recorder recorder");
         }
         String port = Containers.run(List.of(runner, "port", NAME, "6080"), Map.of()).out().strip();
+        ready(URI.create("http://" + port + "/screen.html"));
         return "http://" + port + "/screen.html#password=" + password;
+    }
+
+    /** 起動した直後は、画面の配信が始まっていない。配信されるまで待つ。 */
+    private void ready(URI screen) throws IOException {
+        var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build();
+        var request = HttpRequest.newBuilder(screen).timeout(Duration.ofSeconds(2)).build();
+        for (int i = 0; i < 60; i++) {
+            try {
+                if (client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode() == 200) {
+                    return;
+                }
+            } catch (IOException e) {
+                // まだ始まっていない
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            try {
+                Thread.sleep(250);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        cancel();
+        throw new IllegalArgumentException("記録用のブラウザの画面が始まりません。もう一度試してください");
     }
 
     public synchronized List<Map<String, Object>> stop() throws IOException {

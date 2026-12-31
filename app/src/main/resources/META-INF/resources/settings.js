@@ -378,7 +378,8 @@ function recordBox(name, boxes) {
       const finish = async () => choose(await api(path, 'POST'));
       const cancel = async () => { await api(path, 'DELETE'); idle(); };
       window.yataRecording = { finish, cancel, translated };
-      popup.location = 'record.html#' + encodeURIComponent(started.url);
+      // 前のウィンドウを使い回しても読み直されるように、毎回違う URL にする
+      popup.location = `record.html?at=${Date.now()}#${encodeURIComponent(started.url)}`;
       recording(finish, cancel);
     } catch (e) {
       popup.close();
