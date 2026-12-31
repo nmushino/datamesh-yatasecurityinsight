@@ -65,6 +65,10 @@ const PATHS = {
   flask: 'M9 3h6M10 3v6l-5.5 9.500A1.700 1.700 0 0 0 6 21h12a1.700 1.700 0 0 0 1.500-2.500L14 9V3M7.500 15h9',
   check: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.500l2.800 2.800L16.500 9.500',
   pen: 'M4 20h4L19 9l-4-4L4 16v4zM13.500 6.500l4 4' };
+// 入り切りの切り替え。今の状態を形で示し、押すと反対にする
+const toggleSwitch = (label, on, change) => h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(!!on),
+  onclick: act(() => change(!on), false) }, h('span', { class: 'knob', 'aria-hidden': 'true' }), h('span', {}, label));
+
 // 設定の表示。管理者は JSON のまま直せる。確かめるのはサーバー (画面で編集する場合と同じ)
 function configJson(t, me, before, after) {
   const root = h('div', { class: 'config-json' });
@@ -540,18 +544,18 @@ const pages = {
       h('p', {}, t.config.web.activeScan
         ? '有効です。診断のときに、SQL インジェクションや XSS などの攻撃の要求を送ります。データが壊れることがあるので、戻せるテスト用のデータを使ってください。'
         : '無効です。画面をたどって応答を見るだけで、攻撃の要求は送りません。'),
-      h('div', { class: 'actions' }, button(t.config.web.activeScan ? '能動的な検査をやめる' : '能動的な検査を有効にする', async () => {
-        if (!t.config.web.activeScan && !confirm(translated('この対象に攻撃の要求を送ります。データが壊れてもよい検証環境ですか？'))) return;
-        await api(`/admin/targets/${t.name}/active-scan`, 'PUT', { on: !t.config.web.activeScan });
+      h('div', { class: 'actions' }, toggleSwitch('能動的な検査', t.config.web.activeScan, async on => {
+        if (on && !confirm(translated('この対象に攻撃の要求を送ります。データが壊れてもよい検証環境ですか？'))) return;
+        await api(`/admin/targets/${t.name}/active-scan`, 'PUT', { on });
         await render();
-      }, t.config.web.activeScan ? 'primary' : 'danger'))),
+      }))),
     me.admin && t.config && t.config.web && card('画面キャプチャ', h('p', {}, t.config.web.screenshots
         ? '撮ります。画像には画面の値がそのまま写ります。担当者と管理者だけが見られ、最新の1回分を残します。'
         : '撮りません。画像には画面の値がそのまま写るため、テスト用のデータを使う検証環境だけで撮れます。'),
-      t.environment === '検証' && h('div', { class: 'actions' }, button(t.config.web.screenshots ? '撮るのをやめる' : '画面キャプチャを撮る', async () => {
-        await api(`/admin/targets/${t.name}/screenshots`, 'PUT', { on: !t.config.web.screenshots });
+      t.environment === '検証' && h('div', { class: 'actions' }, toggleSwitch('画面キャプチャを撮る', t.config.web.screenshots, async on => {
+        await api(`/admin/targets/${t.name}/screenshots`, 'PUT', { on });
         await render();
-      }, t.config.web.screenshots ? 'danger' : 'primary'))),
+      }))),
     me.admin && t.status === 'ACTIVE' && checkCard(t),
     me.admin && t.status === 'ACTIVE' && t.environment === '検証' && t.config.kafka && aclCard(t),
     me.admin && t.status === 'ACTIVE' && t.environment === '検証' && (t.config.postgres || t.config.iceberg)
