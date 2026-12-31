@@ -115,10 +115,11 @@ const badge = s => h('span', { class: 's ' + s }, SEVERITY[s] || s);
 const link = (href, text) => h('a', { href }, text);
 
 // HAR を読んで、画面と除外の欄に足す。ファイルは送らず、ブラウザの中で読む
-function harInput() {
+// fields は baseUrl、screens、excludes の入力欄。なければ、ファイル欄を置いたフォームから取る
+function harInput(fields) {
   const note = h('div', { class: 'muted' });
   const input = h('input', { type: 'file', accept: '.har,.json', onchange: act(async e => {
-    const form = e.target.form;
+    const form = fields || e.target.form;
     const found = Logic.fromHar(JSON.parse(await e.target.files[0].text()), form.baseUrl.value);
     e.target.value = '';
     const add = (field, list) => { field.value = [...new Set([...field.value.split('\n').filter(Boolean), ...list])].join('\n'); };

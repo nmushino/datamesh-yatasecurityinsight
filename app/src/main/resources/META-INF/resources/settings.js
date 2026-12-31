@@ -116,6 +116,7 @@ const Editor = (() => {
         text('passwordEnv', 'パスワードの環境変数', login.passwordEnv, secret),
         hint(text('totpEnv', 'ワンタイムパスワードの環境変数', login.totpEnv, secret), '使う場合だけ')),
       part('調べる範囲',
+        h('div', { class: 'wide' }, harInput(boxes)),
         hint(area('screens', '登録する画面', (web.screens || []).join('\n')), '1行に1つ'),
         hint(area('excludes', '調べないパス', (web.excludes || []).map(e => `${e.pattern} ${e.reason}`).join('\n')),
           '1行に「正規表現 理由」'))),

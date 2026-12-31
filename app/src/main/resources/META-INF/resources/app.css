@@ -225,3 +225,4 @@ fieldset.part textarea{min-height:110px}
 .sample{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:12px;margin-bottom:6px}
 .sample span{font-size:12px}
 .sample+fieldset.part{border-top:0;padding-top:0}
+fieldset.part .wide{grid-column:1/-1}
