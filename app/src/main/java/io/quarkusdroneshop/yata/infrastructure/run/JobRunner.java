@@ -122,6 +122,11 @@ public class JobRunner {
                     }
                 }
             }
+            // 負荷中の確認は、頼まれた1回だけ
+            Map<String, Object> load = db.first("DELETE FROM setting WHERE key = ? RETURNING value", "underload:" + target);
+            if (load != null && config.has("api")) {
+                ((ObjectNode) config).putObject("underLoad").put("minutes", Integer.parseInt((String) load.get("value")));
+            }
             // 権限の表を確定してある対象は、その版を期待値にする
             Permissions.apply(db, target, config);
             // MCP のツールの定義を承認してあれば、比べる
@@ -146,7 +151,8 @@ public class JobRunner {
                         }
                     },
                     // 検証環境でなければ撮らない
-                    "検証".equals(row.get("environment")) ? (path, png) -> shots.putIfAbsent(path, png) : null);
+                    "検証".equals(row.get("environment")) ? (path, png) -> shots.putIfAbsent(path, png) : null,
+                    db::stopped);
             // 取り込んだ外部の検査の結果も、判定に入れる
             List<EngineResult> all = new ArrayList<>(results);
             boolean os = false;

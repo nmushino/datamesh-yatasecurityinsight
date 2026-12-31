@@ -145,6 +145,32 @@ public class Api {
         return row;
     }
 
+    public record UnderLoad(int minutes) {}
+
+    /** 負荷を流している間の確認を含めた診断を1回行う。負荷は Gangi などで、呼ぶ人が先に流す。 */
+    @POST
+    @Path("/targets/{name}/under-load")
+    public Map<String, Object> underLoad(@PathParam("name") String name, UnderLoad body) {
+        Map<String, Object> target = caller.operated(name);
+        if (!"検証".equals(target.get("environment")) || body == null || body.minutes() < 1 || body.minutes() > 10) {
+            throw new BadRequestException("検証環境の対象で、1分から10分を指定してください");
+        }
+        if (db.first("SELECT 1 AS x FROM setting WHERE key = ? AND jsonb_array_length(value::jsonb->'plan'->'apis') > 0",
+                "apitest:" + name) == null) {
+            throw new BadRequestException("先に「API の試験」で、役割と API を保存してください");
+        }
+        db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                "underload:" + name, String.valueOf(body.minutes()));
+        try {
+            Map<String, Object> job = run(name);
+            db.audit(caller.name(), "負荷中の確認の開始", name, body.minutes() + " 分");
+            return job;
+        } catch (RuntimeException e) {
+            db.update("DELETE FROM setting WHERE key = ?", "underload:" + name);
+            throw e;
+        }
+    }
+
     @POST
     @Path("/targets/{name}/jobs")
     public Map<String, Object> run(@PathParam("name") String name) {

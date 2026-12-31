@@ -8,6 +8,7 @@ import io.quarkusdroneshop.yata.infrastructure.engine.ApiScan;
 import io.quarkusdroneshop.yata.infrastructure.engine.Cosign;
 import io.quarkusdroneshop.yata.infrastructure.engine.IcebergScan;
 import io.quarkusdroneshop.yata.infrastructure.engine.KafkaProbe;
+import io.quarkusdroneshop.yata.infrastructure.engine.LoadGuard;
 import io.quarkusdroneshop.yata.infrastructure.engine.McpScan;
 import io.quarkusdroneshop.yata.infrastructure.engine.PostgresScan;
 import io.quarkusdroneshop.yata.infrastructure.engine.Trivy;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
@@ -60,7 +62,8 @@ public class Engines {
      * @param stage  いま何をしているかの通知先
      */
     public List<EngineResult> run(String target, JsonNode config, String token, String approvedBy,
-                                  Consumer<String> stage, BiConsumer<String, byte[]> shots) throws IOException {
+                                  Consumer<String> stage, BiConsumer<String, byte[]> shots,
+                                  BooleanSupplier stop) throws IOException {
         List<EngineResult> results = new ArrayList<>();
         JsonNode web = config.get("web");
         if (web != null) {
@@ -79,6 +82,17 @@ public class Engines {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new IOException("API の試験を中断しました");
+            }
+        }
+        if (api != null && web != null && config.has("underLoad")) {
+            stage.accept("負荷中の確認");
+            try {
+                results.add(LoadGuard.run(web.path("baseUrl").asText(), token,
+                        Db.JSON.convertValue(api, ApiProbe.Plan.class), System::getenv, mode,
+                        config.path("underLoad").path("minutes").asInt(1), stop));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("負荷中の確認を中断しました");
             }
         }
         JsonNode mcp = config.get("mcp");

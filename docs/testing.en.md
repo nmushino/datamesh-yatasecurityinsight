@@ -126,3 +126,19 @@ Choose a file under "External scan results" on the target (administrators). It e
 - **SARIF**: import it under "External scan results" on the target. It is shown for reference only unless you choose "Count in the verdict". Messages and code snippets are not read. Severity comes from `security-severity` (7+ High, 4+ Medium), otherwise `level` (error High, warning Medium).
 - **Pass conditions**: under "Rules", administrators can change the minimum screen coverage (50 to 100%). Verdicts made with a value other than 90% carry it in the rule version. The zero-High condition cannot be changed.
 - **Evidence**: "Audit evidence" on the target exports a JSON with permission table versions and approvers, pairs tried in the latest scan, verdict, exclusions and fix reports.
+
+## Check under load
+
+Checks that calls which must be refused stay refused when the system is busy (no fail-open). Administrators and operators start it from "Check under load" on a target (verification web targets; save roles and APIs in "API test" first).
+
+1. Start the load on the target with Gangi or similar. **Yata generates no load.**
+2. Choose 1 to 10 minutes. In addition to the normal scan, the saved APIs are read about every 2 seconds.
+
+| Check | Finding when |
+|---|---|
+| API-LOAD-FAILOPEN (High) | A role that must not, or an anonymous user, could call an API |
+| API-LOAD-ERROR (Medium) | An error response exposed internal details |
+| API-LOAD-AVAIL (Medium) | An allowed role failed or was limited |
+
+Yata cannot tell whether load was really applied. The result shows median response times; compare them with your load tool. A later normal scan may be "undetermined" because the finding was not rechecked; run this check again.
+Race conditions (double processing), long soak tests and stopping dependencies are not covered.

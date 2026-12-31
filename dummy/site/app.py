@@ -21,6 +21,7 @@ SELF = f"http://localhost:{PORT}"
 REALM = "http://localhost:18580/realms/dummy/protocol/openid-connect"
 COOKIE = f"SID{PORT}"   # localhost はポートが違っても Cookie を共有するので、名前を分ける
 sessions, states = set(), set()
+busy = []   # 処理中の要求。BAD は、混むと権限の確認を省く (負荷中の確認の試験用)
 admins = set()   # 管理者のセッション
 failures, calls = {}, []   # 直した形の、ログインの失敗と呼び出しの回数
 
@@ -91,6 +92,13 @@ class Handler(BaseHTTPRequestHandler):
         return dict(c.strip().split("=", 1) for c in self.headers.get("Cookie", "").split(";") if "=" in c)
 
     def do_GET(self):
+        busy.append(1)
+        try:
+            self.get()
+        finally:
+            busy.pop()
+
+    def get(self):
         url = urllib.parse.urlparse(self.path)
         path, query = url.path, urllib.parse.parse_qs(url.query)
         if path == "/.well-known/yata-scan-allowed":
@@ -178,6 +186,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send(status, json.dumps(value), "application/json", cors)
         if not BAD and sid not in sessions:
             return reply(401, {"error": "login required"})
+        if BAD and path == "/api/shop/users":
+            time.sleep(0.05)
+            if len(busy) > 5:
+                return reply(200, {"users": 2})
         if path == "/api/shop/search":
             # 直した形は、10秒に20回まで
             now = time.time()
