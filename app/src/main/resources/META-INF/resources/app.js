@@ -462,6 +462,15 @@ const pages = {
       t.config.postgres && h('p', {}, 'Postgres は、データベースの説明 (COMMENT ON DATABASE) に次の値を置きます。'),
       t.config.iceberg && h('p', {}, 'Iceberg は、設定した名前空間のプロパティ yata-scan-allowed に次の値を置きます。'),
       h('pre', {}, t.ownership_token)),
+    me.admin && t.config && t.config.web && t.environment === '検証' && card('能動的な検査',
+      h('p', {}, t.config.web.activeScan
+        ? '有効です。診断のときに、SQL インジェクションや XSS などの攻撃の要求を送ります。データが壊れることがあるので、戻せるテスト用のデータを使ってください。'
+        : '無効です。画面をたどって応答を見るだけで、攻撃の要求は送りません。'),
+      h('div', { class: 'actions' }, button(t.config.web.activeScan ? '能動的な検査をやめる' : '能動的な検査を有効にする', async () => {
+        if (!t.config.web.activeScan && !confirm(translated('この対象に攻撃の要求を送ります。データが壊れてもよい検証環境ですか？'))) return;
+        await api(`/admin/targets/${t.name}/active-scan`, 'PUT', { on: !t.config.web.activeScan });
+        await render();
+      }, t.config.web.activeScan ? 'primary' : 'danger'))),
     me.admin && t.config && t.config.web && card('画面キャプチャ', h('p', {}, t.config.web.screenshots
         ? '撮ります。画像には画面の値がそのまま写ります。担当者と管理者だけが見られ、最新の1回分を残します。'
         : '撮りません。画像には画面の値がそのまま写るため、テスト用のデータを使う検証環境だけで撮れます。'),

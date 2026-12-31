@@ -119,6 +119,11 @@ public class JobRunner {
                 return;
             }
             JsonNode config = Db.tree(row.get("config"));
+            // 能動的な検査は、検証環境の診断だけ。巡回では行わない
+            if (config.path("web") instanceof ObjectNode web
+                    && (!"検証".equals(row.get("environment")) || "crawl".equals(scope))) {
+                web.remove("activeScan");
+            }
             if ("crawl".equals(scope)) {
                 crawl(id, target, config, row);
                 return;

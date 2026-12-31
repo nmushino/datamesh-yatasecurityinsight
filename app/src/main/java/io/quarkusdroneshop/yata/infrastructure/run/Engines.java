@@ -224,6 +224,6 @@ public class Engines {
         web.path("excludes").forEach(e -> excludes.add(new Screens.Exclusion(e.path("pattern").asText(),
                 e.path("reason").asText(), approvedBy)));
         return new Zap.Config(web.path("baseUrl").asText(), token, login, web.path("startPath").asText("/"), screens,
-                excludes, web.path("maxMinutes").asInt(5));
+                excludes, web.path("maxMinutes").asInt(5), web.path("activeScan").asBoolean());
     }
 }

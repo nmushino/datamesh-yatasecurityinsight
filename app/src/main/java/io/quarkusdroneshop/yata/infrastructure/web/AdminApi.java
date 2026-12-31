@@ -478,6 +478,22 @@ public class AdminApi {
 
     public record Screenshots(boolean on) {}
 
+    public record ActiveScan(boolean on) {}
+
+    /** 能動的な検査 (攻撃の要求を送る) の切り替え。検証環境の、画面の診断をする対象だけ。 */
+    @PUT
+    @Path("/targets/{name}/active-scan")
+    public void activeScan(@PathParam("name") String name, ActiveScan body) {
+        caller.admin();
+        caller.target(name);
+        if (db.update("UPDATE target SET config = jsonb_set(config, '{web,activeScan}', to_jsonb(?::boolean)) "
+                + "WHERE name = ? AND config->'web' IS NOT NULL AND (environment = '検証' OR NOT ?::boolean)",
+                Boolean.toString(body.on()), name, Boolean.toString(body.on())) == 0) {
+            throw new BadRequestException("能動的な検査は、画面の診断をする検証環境の対象だけで有効にできます");
+        }
+        db.audit(caller.name(), body.on() ? "能動的な検査を有効にする" : "能動的な検査をやめる", name, null);
+    }
+
     /** 画面キャプチャを撮るかの切り替え。画面の値が写るので、検証環境だけ。やめると、残っている画像も消す。 */
     @PUT
     @Path("/targets/{name}/screenshots")

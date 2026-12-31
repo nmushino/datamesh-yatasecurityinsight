@@ -59,6 +59,14 @@ pages.permissions = async name => {
           const result = await api(`/permissions/${encodeURIComponent(name)}/definition`, 'POST', { content: await file.text() });
           sessionStorage.setItem('definition.unmapped', result.unmapped.join('、'));
         }) })),
+      me.admin && card('OpenMetadata の取り込み',
+        h('p', { class: 'muted' }, 'GET /api/v1/tables?fields=columns,tags,extension の応答 (JSON) を選びます。個人情報のタグと、カスタムプロパティ yataReaders、yataWriters を下書きに反映します。'),
+        h('input', { type: 'file', accept: '.json', 'aria-label': 'OpenMetadata の JSON', onchange: act(async e => {
+          const file = e.target.files[0];
+          if (!file) return;
+          const result = await api(`/permissions/${encodeURIComponent(name)}/catalog`, 'POST', { content: await file.text() });
+          sessionStorage.setItem('definition.unmapped', result.unmapped.join('、'));
+        }) })),
       me.admin && chosen && card('文章から下書き (手元の AI)',
         h('p', { class: 'muted' }, '役割の名前、表の名前、文章だけを手元のモデルに渡します。結果は確定するまで使いません。内容を確かめてください。'),
         h('textarea', { rows: 3, 'aria-label': '文章', placeholder: '注文の表は一般も読める。顧客の表は管理者だけ。',

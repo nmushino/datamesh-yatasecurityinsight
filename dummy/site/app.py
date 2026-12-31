@@ -7,7 +7,7 @@ SPA=1        # で切り替わる画面を出す
 /data/NAME.token の値を /.well-known/yata-scan-allowed で返す (register.py が書く)
 送信とログアウトは標準出力に残すので、診断が押していないことを確かめられる。
 """
-import base64, hashlib, hmac, json, os, secrets, struct, time, urllib.parse, urllib.request
+import base64, hashlib, hmac, html, json, os, secrets, struct, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 NAME = os.environ["NAME"]
@@ -167,8 +167,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(302, headers=[("Location", "/login")])
         if path == "/":
             links = ('<a href="/orders/1">注文1</a> <a href="/profile">利用者</a> <a href="/settings">設定</a> '
-                     '<a href="/broken">集計</a>' + (' <a href="/spa">分析</a>' if SPA else ""))
+                     '<a href="/broken">集計</a> <a href="/find?q=drone">検索</a>' + (' <a href="/spa">分析</a>' if SPA else ""))
             return self.member("店の先頭", links)
+        if path == "/find":
+            # 能動的な検査の確認用。BAD は、入力をそのまま画面に出す (XSS)
+            word = query.get("q", [""])[0]
+            return self.member("検索", "<p>検索: %s</p>" % (word if BAD else html.escape(word)))
         if path == "/orders/1":
             return self.member("注文", '<form method="post" action="/orders/delete">'
                                + ("" if BAD else f'<input type="hidden" name="csrf_token" value="{secrets.token_hex(16)}">')

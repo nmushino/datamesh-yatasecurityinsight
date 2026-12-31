@@ -134,6 +134,40 @@ public class PermissionApi {
         return Map.of("unmapped", merged.unmapped(), "changes", changes(name, config));
     }
 
+    /** OpenMetadata から取り出した表の一覧で下書きを作る。定義の正は Git のままで、これは参照。 */
+    @POST
+    @Path("/{name}/catalog")
+    public Map<String, Object> catalog(@PathParam("name") String name, Source body) {
+        caller.admin();
+        PostgresScan.Config config = postgres(caller.target(name));
+        if (body == null || body.content() == null || body.content().length() > 2_000_000) {
+            throw new BadRequestException("OpenMetadata の表の一覧 (JSON、2MB まで) が必要です");
+        }
+        List<String> roles = config.roles().stream().map(PostgresScan.Role::name).toList();
+        List<String> tables = config.tables().stream().map(PostgresScan.Table::name).toList();
+        Definition.Merged merged;
+        Catalog.Read read;
+        try {
+            read = Catalog.read(Db.JSON.readTree(body.content()), Set.copyOf(tables));
+            if (read.assets().isEmpty() && read.pii().isEmpty()) {
+                throw new BadRequestException("この対象の表の、個人情報のタグも yataReaders もありません");
+            }
+            merged = new Definition(Map.of(), read.assets()).merge(current(name), roles, tables);
+        } catch (JsonProcessingException e) {
+            throw new BadRequestException("JSON を読めません");
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+        // タグだけの表は、個人情報の印を付ける。読んでよい人の指定は変えない
+        List<Matrix.Row> rows = merged.matrix().rows().stream()
+                .map(r -> read.pii().contains(r.name()) ? new Matrix.Row(r.name(), true, r.undecided(), r.perms()) : r)
+                .toList();
+        db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                "permdraft:" + name, Db.JSON.valueToTree(new Matrix(merged.matrix().roles(), rows)).toString());
+        db.audit(caller.name(), "カタログからの取り込み", name, null);
+        return Map.of("unmapped", merged.unmapped(), "changes", changes(name, config));
+    }
+
     @DELETE
     @Path("/{name}/draft")
     public void discard(@PathParam("name") String name) {

@@ -1,0 +1,18 @@
+image:
+  repository: ""        # deploy/container/Containerfile で作ったイメージ (必須)
+  tag: ""               # 必須
+publicUrl: ""           # 利用者が開く URL (必須)
+database:
+  url: ""               # jdbc:postgresql://host:5432/yata (必須)。Postgres はこのチャートでは作らない
+  user: yata
+oidc:
+  issuer: ""            # Keycloak の realm の URL (必須)
+  clientId: yata
+  ciClients: ""         # gate.sh に使うクライアント ID (カンマ区切り)
+# 秘密の値を入れた Secret の名前 (必須)。キー: YATA_DB_PASSWORD、YATA_OIDC_CLIENT_SECRET
+existingSecret: ""
+# 診断に使う値 (YATA_SECRET_…) を入れた Secret の名前。なくてもよい
+targetSecret: ""
+resources:
+  requests: { cpu: 250m, memory: 512Mi }
+  limits: { memory: 1Gi }

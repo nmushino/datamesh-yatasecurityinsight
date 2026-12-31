@@ -1,0 +1,14 @@
+# Yata 本体のイメージ。先に mvn package を実行し、リポジトリのルートで作る:
+#   podman build -f deploy/container/Containerfile -t yata:dev .
+# Trivy、cosign、コンテナの実行環境は入れていないので、イメージの部品の検査と画面の診断は動かない。
+FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:latest
+COPY --chown=185 app/target/quarkus-app /deployments/yata/app/
+COPY --chown=185 kafka-probe/target/yata-kafka-probe-0.1.0-SNAPSHOT.jar /deployments/yata/kafka/
+COPY --chown=185 kafka-probe/target/dependency /deployments/yata/kafka/dependency/
+ENV YATA_HTTP_HOST=0.0.0.0 \
+    YATA_MODE=official \
+    YATA_CONTAINER_RUNNER=none \
+    YATA_KAFKA_CLASSPATH=/deployments/yata/kafka/yata-kafka-probe-0.1.0-SNAPSHOT.jar:/deployments/yata/kafka/dependency/*
+USER 185
+EXPOSE 8400
+ENTRYPOINT ["java", "-jar", "/deployments/yata/app/quarkus-run.jar", "serve"]

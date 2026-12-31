@@ -28,6 +28,11 @@ final class Commands {
     /** onLine には、実行中の標準出力を行ごとに渡す (呼び出し元のスレッドで)。 */
     static Output run(List<String> command, Map<String, String> environment, Consumer<String> onLine)
             throws IOException {
+        return run(command, environment, onLine, 10);
+    }
+
+    static Output run(List<String> command, Map<String, String> environment, Consumer<String> onLine, int minutes)
+            throws IOException {
         Path out = Files.createTempFile("yata-out", ".txt");
         Path err = Files.createTempFile("yata-err", ".txt");
         Process process = null;
@@ -36,7 +41,7 @@ final class Commands {
                     .redirectError(err.toFile());
             builder.environment().putAll(environment);
             process = builder.start();
-            long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(10);
+            long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(minutes);
             int seen = 0;
             boolean running = true;
             while (running) {

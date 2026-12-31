@@ -51,13 +51,22 @@ public final class Zap {
             Map.entry("10011", "WEB-COOKIE"), Map.entry("10054", "WEB-COOKIE"), Map.entry("10062", "WEB-PII"),
             Map.entry("10036", "WEB-SERVER-VERSION"), Map.entry("10037", "WEB-SERVER-VERSION"),
             Map.entry("10023", "WEB-ERROR-DISPLAY"), Map.entry("90022", "WEB-ERROR-DISPLAY"),
-            Map.entry("10003", "WEB-JS-LIB"));
+            Map.entry("10003", "WEB-JS-LIB"),
+            // 能動的な検査のルール (パスの横断、外部ファイル、XSS、SQL、コマンドの注入など)
+            Map.entry("6", "WEB-INJECTION"), Map.entry("7", "WEB-INJECTION"), Map.entry("40012", "WEB-INJECTION"),
+            Map.entry("40014", "WEB-INJECTION"), Map.entry("40016", "WEB-INJECTION"),
+            Map.entry("40017", "WEB-INJECTION"), Map.entry("40018", "WEB-INJECTION"),
+            Map.entry("40019", "WEB-INJECTION"), Map.entry("40020", "WEB-INJECTION"),
+            Map.entry("40021", "WEB-INJECTION"), Map.entry("40022", "WEB-INJECTION"),
+            Map.entry("40024", "WEB-INJECTION"), Map.entry("40026", "WEB-INJECTION"),
+            Map.entry("40027", "WEB-INJECTION"), Map.entry("90019", "WEB-INJECTION"),
+            Map.entry("90020", "WEB-INJECTION"));
 
     private static final Map<String, String> SUMMARIES = Map.of("WEB-HEADERS", "セキュリティヘッダーが足りない",
             "WEB-CLICKJACKING", "クリックジャッキングを防いでいない", "WEB-COOKIE", "Cookie の属性が足りない",
             "WEB-PII", "応答に個人情報らしい値がある", "WEB-SERVER-VERSION", "サーバーの版が分かる",
             "WEB-ERROR-DISPLAY", "エラーの内部情報が見える", "WEB-JS-LIB", "弱点のある JavaScript 部品",
-            "WEB-OTHER", "その他の指摘");
+            "WEB-OTHER", "その他の指摘", "WEB-INJECTION", "入力がそのまま実行や表示に使われる (注入)");
 
     private static final List<String> CHECKS = List.of("WEB-HEADERS", "WEB-CLICKJACKING", "WEB-COOKIE", "WEB-PII",
             "WEB-SERVER-VERSION", "WEB-ERROR-DISPLAY", "WEB-JS-LIB", "WEB-OTHER");
@@ -79,7 +88,17 @@ public final class Zap {
      * @param excludes       調べないパス (正規表現)。理由と承認者が必須
      */
     public record Config(String baseUrl, String ownershipToken, Login login, String startPath, List<String> screens,
-                         List<Screens.Exclusion> excludes, Integer maxMinutes) {}
+                         List<Screens.Exclusion> excludes, Integer maxMinutes, Boolean activeScan) {
+
+        public Config(String baseUrl, String ownershipToken, Login login, String startPath, List<String> screens,
+                      List<Screens.Exclusion> excludes, Integer maxMinutes) {
+            this(baseUrl, ownershipToken, login, startPath, screens, excludes, maxMinutes, false);
+        }
+
+        boolean active() {
+            return Boolean.TRUE.equals(activeScan);
+        }
+    }
 
     /**
      * @param usernameEnv   利用者名を入れた環境変数の名前
@@ -147,7 +166,7 @@ public final class Zap {
 
     /** ZAP の工程の開始の行と、画面に出す段階の名前。 */
     private static final Map<String, String> STEPS = Map.of("Job spider started", "リンクの巡回",
-            "Job spiderAjax started", "ブラウザで巡回", "Job spiderAjax finished", "# の画面を開く",
+            "Job spiderAjax started", "ブラウザで巡回", "Job activeScan started", "能動的な検査", "Job spiderAjax finished", "# の画面を開く",
             "Job passiveScan-wait started", "指摘の解析", "Job report started", "結果のまとめ");
 
     private static final Pattern FOUND = Pattern.compile("^Job (spider|spiderAjax) found (\\d+) URLs");
@@ -210,6 +229,8 @@ public final class Zap {
             stage.accept("> $ " + String.join(" ", command).replace(shared.toString(), "<作業フォルダー>"));
             Commands.Output output;
             try {
+                // 能動的な検査は時間がかかるので、その分だけ打ち切りを延ばす
+                int limit = 10 + (config.active() && config.maxMinutes() != null ? config.maxMinutes() * 2 : 0);
                 output = Commands.run(command, secrets, line -> {
                     STEPS.forEach((start, step) -> {
                         if (line.startsWith(start)) {
@@ -232,7 +253,7 @@ public final class Zap {
                     if (shown.find()) {
                         stage.accept("> 画面を開きました " + shown.group(1));
                     }
-                });
+                }, limit);
             } finally {
                 boolean interrupted = Thread.interrupted();
                 if (interrupted) {
@@ -357,8 +378,13 @@ public final class Zap {
         context.put("name", "target");
         context.put("urls", List.of(base));
         context.put("includePaths", List.of(Pattern.quote(base) + "(/.*)?"));
-        context.put("excludePaths", (c.excludes() == null ? List.<Screens.Exclusion>of() : c.excludes()).stream()
-                .map(e -> Pattern.quote(base) + "(?:" + e.pattern() + ")(\\?.*)?").toList());
+        List<String> excluded = new ArrayList<>((c.excludes() == null ? List.<Screens.Exclusion>of() : c.excludes())
+                .stream().map(e -> Pattern.quote(base) + "(?:" + e.pattern() + ")(\\?.*)?").toList());
+        if (c.active()) {
+            // ログアウトには、指定がなくても攻撃の要求を送らない
+            excluded.add(Pattern.quote(base) + ".*(?i:log-?out|sign-?out).*");
+        }
+        context.put("excludePaths", excluded);
         Login login = c.login();
         if (login != null) {
             context.put("authentication", Map.of("method", "browser",
@@ -387,9 +413,9 @@ public final class Zap {
         // ボタンは押さない。リンクだけをたどる
         ajax.putAll(Map.of("clickDefaultElems", false, "elements", List.of("a"), "inScopeOnly", true,
                 "browserId", "firefox-headless", "numberOfBrowsers", 1));
-        return Map.of("env", Map.of("contexts", List.of(context),
+        Map<String, Object> result = Map.of("env", Map.of("contexts", List.of(context),
                         "parameters", Map.of("failOnError", true, "progressToStdout", true)),
-                "jobs", List.of(
+                "jobs", jobs(c,
                         job("passiveScan-config", Map.of("scanOnlyInScope", true, "maxAlertsPerRule", 50)),
                         job("script", Map.of("action", "add", "type", "httpsender", "engine", "Graal.js",
                                 "name", "yata-log", "source", "/zap/wrk/httplog.js")),
@@ -403,6 +429,25 @@ public final class Zap {
                                 "reportFile", "report.json")),
                         job("export", Map.of("type", "har", "source", "all", "context", "target",
                                 "fileName", "/zap/wrk/traffic.har"))));
+        return result;
+    }
+
+    /** 能動的な検査は、画面をたどった後、受動的な検査を待つ前に入れる。 */
+    private static List<Object> jobs(Config c, Object... usual) {
+        List<Object> jobs = new ArrayList<>(List.of(usual));
+        if (c.active()) {
+            Map<String, Object> scan = new LinkedHashMap<>(Map.of("context", "target",
+                    "maxScanDurationInMins", c.maxMinutes() == null ? 5 : c.maxMinutes()));
+            if (c.login() != null) {
+                scan.put("user", "scan");
+            }
+            int at = 0;
+            while (!"passiveScan-wait".equals(((Map<?, ?>) jobs.get(at)).get("type"))) {
+                at++;
+            }
+            jobs.add(at, job("activeScan", scan));
+        }
+        return jobs;
     }
 
     private static Map<String, Object> screensConfig(Config c) {
@@ -581,7 +626,11 @@ public final class Zap {
                 }
             }
         }
-        List<CheckResult> checks = CHECKS.stream()
+        List<String> checked = new ArrayList<>(CHECKS);
+        if (c.active()) {
+            checked.add("WEB-INJECTION");
+        }
+        List<CheckResult> checks = checked.stream()
                 .map(id -> new CheckResult(id, findings.values().stream().anyMatch(f -> f.checkId().equals(id))
                         ? Status.FAILED : Status.PASSED, null))
                 .toList();

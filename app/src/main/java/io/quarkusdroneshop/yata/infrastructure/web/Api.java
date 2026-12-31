@@ -118,6 +118,10 @@ public class Api {
         JsonNode config = Db.tree(r.config());
         Targets.validate(config);
         secrets.check(r.site(), config);
+        // 能動的な検査は、登録の後に管理者が有効にする
+        if (config.path("web") instanceof com.fasterxml.jackson.databind.node.ObjectNode web) {
+            web.remove("activeScan");
+        }
         if ((config.has("mcp") || config.has("postgres") || config.has("iceberg")) && !"検証".equals(r.environment())) {
             throw new BadRequestException("MCP、Postgres、Iceberg の試験は、検証環境の対象だけで登録できます");
         }
