@@ -229,3 +229,4 @@ fieldset.part .wide{grid-column:1/-1}
 .record{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .record table{width:100%}
 .record select{width:auto}
+.grid>fieldset.part,.grid>.sample{grid-column:1/-1}

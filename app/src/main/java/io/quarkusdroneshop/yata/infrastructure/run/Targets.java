@@ -36,7 +36,7 @@ public final class Targets {
 
     public static void validate(JsonNode config) {
         require(config != null && config.isObject() && !config.isEmpty(), "画面、イメージ、Kafka、MCP、Postgres、Iceberg のどれかを指定します");
-        config.fieldNames().forEachRemaining(n -> require(Set.of("web", "image", "kafka", "mcp", "postgres", "iceberg").contains(n),
+        config.fieldNames().forEachRemaining(n -> require(Set.of("web", "image", "kafka", "mcp", "postgres", "iceberg", "repo").contains(n),
                 "知らない項目です: " + n));
         if (config.has("web")) {
             web(config.get("web"));
@@ -58,6 +58,13 @@ public final class Targets {
         if (config.has("iceberg")) {
             url(config.get("iceberg").path("baseUrl").asText());
             IcebergScan.validate(Db.JSON.convertValue(config.get("iceberg"), IcebergScan.Config.class));
+        }
+        if (config.has("repo")) {
+            URI url = URI.create(config.get("repo").path("url").asText());
+            require("https".equals(url.getScheme()) && url.getHost() != null && url.getUserInfo() == null
+                    && url.getQuery() == null, "リポジトリは https の URL で指定します (利用者名やトークンは入れません)");
+            String env = config.get("repo").path("tokenEnv").asText("");
+            require(env.isEmpty() || SECRET.matcher(env).matches(), "トークンは YATA_SECRET_ で始まる環境変数の名前で指定します");
         }
         if (config.has("kafka")) {
             fileName(config.get("kafka").path("configFile").asText());

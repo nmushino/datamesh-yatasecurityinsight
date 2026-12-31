@@ -155,6 +155,75 @@ public final class Trivy {
         }
     }
 
+    /**
+     * Git リポジトリの依存する部品と秘密情報を調べる。コードの欠陥は調べない。
+     *
+     * @param token 非公開のリポジトリを読むトークン。なければ null
+     */
+    public static EngineResult repository(String trivy, boolean offline, String target, String url, String token,
+                                          String mode) {
+        String startedAt = now();
+        try {
+            var version = JSON.readTree(Commands.run(List.of(trivy, "version", "--format", "json")).stdout());
+            List<String> command = new ArrayList<>(List.of(trivy, "repo", "--quiet", "--format", "json", "--scanners",
+                    "vuln,secret", "--offline-scan"));
+            if (offline) {
+                command.addAll(List.of("--skip-db-update", "--skip-java-db-update"));
+            }
+            command.add(url);
+            var output = Commands.run(command, token == null ? Map.of()
+                    : Map.of("GITHUB_TOKEN", token, "GITLAB_TOKEN", token), line -> {});
+            if (output.exitCode() != 0) {
+                return repositoryFailed(target, mode, startedAt, "リポジトリを取得できないか、調べられません");
+            }
+            return repository(JSON.readTree(output.stdout()), target, mode, startedAt, version.path("Version").asText(),
+                    version.path("VulnerabilityDB").path("UpdatedAt").asText(null));
+        } catch (IOException e) {
+            return repositoryFailed(target, mode, startedAt, "trivy を実行できません: " + e.getClass().getSimpleName());
+        }
+    }
+
+    static EngineResult repository(JsonNode report, String target, String mode, String startedAt, String version,
+                                   String feedDate) {
+        List<Finding> findings = new ArrayList<>();
+        for (JsonNode result : report.path("Results")) {
+            String file = result.path("Target").asText();
+            for (JsonNode v : result.path("Vulnerabilities")) {
+                String component = v.path("PkgName").asText();
+                Map<String, Object> evidence = new LinkedHashMap<>();
+                evidence.put("component", component);
+                evidence.put("cve", v.path("VulnerabilityID").asText());
+                evidence.put("installed", v.path("InstalledVersion").asText());
+                evidence.put("fixed", v.path("FixedVersion").asText(""));
+                add(findings, "REPO-VULN", severity(v.path("Severity").asText()), "repo://" + file + "#" + component,
+                        "依存する部品に公表済みの脆弱性がある", evidence);
+            }
+            for (JsonNode s : result.path("Secrets")) {
+                // Match と Code には値が入るので、読まない
+                add(findings, "REPO-SECRET", severity(s.path("Severity").asText()), "repo://" + file,
+                        "リポジトリに秘密情報が入っている",
+                        Map.of("component", s.path("RuleID").asText(), "line", s.path("StartLine").asInt()));
+            }
+        }
+        // 部品の一覧がないリポジトリは、部品を調べたことにしない
+        boolean packages = false;
+        for (JsonNode result : report.path("Results")) {
+            packages |= result.path("Class").asText().equals("lang-pkgs");
+        }
+        CheckResult vuln = packages ? check("REPO-VULN", findings.stream().filter(f -> f.checkId().equals("REPO-VULN")).toList())
+                : new CheckResult("REPO-VULN", Status.ERROR, "依存関係のファイル (ロックファイルなど) がありません");
+        return new EngineResult("repo", version, feedDate, mode, startedAt,
+                List.of(vuln, check("REPO-SECRET", findings.stream().filter(f -> f.checkId().equals("REPO-SECRET")).toList())),
+                findings, List.of("repo:" + target), List.of());
+    }
+
+    private static EngineResult repositoryFailed(String target, String mode, String startedAt, String reason) {
+        return new EngineResult("repo", "unknown", null, mode, startedAt,
+                List.of(new CheckResult("REPO-VULN", Status.ERROR, reason),
+                        new CheckResult("REPO-SECRET", Status.ERROR, reason)),
+                List.of(), List.of("repo:" + target), List.of());
+    }
+
     public static boolean isSbom(String name) {
         return name.endsWith(".cdx.json") || name.endsWith(".spdx.json");
     }

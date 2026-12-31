@@ -289,7 +289,7 @@ public class AdminApi {
         ObjectNode config = (ObjectNode) Db.tree(target.get("config")).deepCopy();
         List<String> changed = new ArrayList<>();
         for (var entry : body.entrySet()) {
-            if (!List.of("web", "image", "kafka", "postgres", "iceberg", "mcp").contains(entry.getKey())) {
+            if (!List.of("web", "image", "kafka", "postgres", "iceberg", "mcp", "repo").contains(entry.getKey())) {
                 throw new BadRequestException("知らない項目です: " + entry.getKey());
             }
             var before = config.get(entry.getKey());

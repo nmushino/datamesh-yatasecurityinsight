@@ -1,6 +1,18 @@
 'use strict';
 // Kafka の設定の作成、ACL の影響の事前確認、データの経路、権限を止めた後の確認
 
+// 書き方の例を、空の欄にだけ入れる。なくてもよい欄は、入れると試験に使われるので入れない
+function kafkaSample(form) {
+  const scram = form.elements.type.value === 'scram';
+  const key = user => scram ? `YATA_SECRET_KAFKA_${user.toUpperCase()}` : `certs/${user}.p12`;
+  const examples = { bootstrap: 'localhost:9093', topics: 'yata-test', admin: 'yata-admin', adminKey: key('admin'),
+    allowed: 'yata-allowed', allowedKey: key('allowed'), denied: 'yata-denied', deniedKey: key('denied'),
+    invalid: 'yata-invalid', invalidKey: key('invalid') };
+  Object.entries(examples).forEach(([name, value]) => {
+    if (!form.elements[name].value.trim()) form.elements[name].value = value;
+  });
+}
+
 // Kafka の試験の設定ファイルを作る。秘密の値は入れず、環境変数の名前だけを書く
 pages['kafka-config'] = async () => {
   const out = h('div');
@@ -10,22 +22,30 @@ pages['kafka-config'] = async () => {
   const names = [['allowed', '読み書きを許可した利用者'], ['denied', '許可していない利用者'], ['invalid', '誤った認証情報'],
     ['revoked', '止めた利用者 (なくてもよい)'],
     ['expired', '期限切れの認証情報 (mTLS。なくてもよい)']];
+  const part = (heading, ...fields) => h('fieldset', { class: 'part' }, h('legend', {}, heading), fields);
+  const pair = ([k, label]) => [field(`${label}: 利用者名`, k, { required: !optional(k) }),
+    field(`${label}: 鍵ファイルか、パスワードの環境変数`, k + 'Key', { required: !optional(k) })];
   return [title('Kafka の試験の設定'),
     h('p', { class: 'muted' }, '秘密の値は入力しません。環境変数の名前と、鍵のファイル名を入れます。作ったファイルは画面からサーバーに保存できます。鍵のファイルは、管理者がサーバーのフォルダーに置きます。'),
     card(null, form([
-      choose('認証方式', 'type', [['mtls', 'mTLS'], ['scram', 'SCRAM-SHA-512']]),
-      text('接続先 (host:port)', 'bootstrap'),
-      text('試験用の空のトピック (カンマ区切り)', 'topics'),
-      text('サーバー証明書の確認に使うファイル', 'truststore', 'certs/truststore.p12'),
-      text('鍵とファイルのパスワードの環境変数', 'passwordEnv', 'YATA_SECRET_KAFKA_STORE'),
-      text('管理用の利用者名', 'admin'),
-      field('管理用の鍵ファイル (mTLS) か、パスワードの環境変数 (SCRAM)', 'adminKey', { required: true }),
-      ...names.flatMap(([k, label]) => [field(`${label}: 利用者名`, k, { required: !optional(k) }),
-        field(`${label}: 鍵ファイルか、パスワードの環境変数`, k + 'Key', { required: !optional(k) })]),
-      field('個人情報を見てはいけない立場 (1つ。なくてもよい): 利用者名', 'stance'),
-      field('立場の鍵ファイルか、パスワードの環境変数', 'stanceKey'),
-      field('スキーマレジストリの URL (なくてもよい)', 'schemaUrl'), field('スキーマの subject', 'schemaSubject'),
-      field('互換性のないスキーマのファイル', 'schemaFile')],
+      h('div', { class: 'sample' }, h('button', { type: 'button', onclick: e => kafkaSample(e.target.form) }, 'サンプルを入力'),
+        h('span', { class: 'muted' }, '空の必須の欄だけに例を入れます。自分の環境の値に直してください。')),
+      part('接続',
+        choose('認証方式', 'type', [['mtls', 'mTLS'], ['scram', 'SCRAM-SHA-512']]),
+        text('接続先 (host:port)', 'bootstrap'),
+        text('サーバー証明書の確認に使うファイル', 'truststore', 'certs/truststore.p12'),
+        text('鍵とファイルのパスワードの環境変数', 'passwordEnv', 'YATA_SECRET_KAFKA_STORE'),
+        text('試験用の空のトピック (カンマ区切り)', 'topics')),
+      part('利用者 (右の欄は、鍵ファイル (mTLS) か、パスワードの環境変数 (SCRAM))',
+        text('管理用の利用者名', 'admin'),
+        field('管理用の鍵ファイルか、パスワードの環境変数', 'adminKey', { required: true }),
+        ...names.filter(([k]) => !optional(k)).flatMap(pair)),
+      part('追加の確認 (なくてもよい)',
+        ...names.filter(([k]) => optional(k)).flatMap(pair),
+        field('個人情報を見てはいけない立場: 利用者名', 'stance'),
+        field('立場の鍵ファイルか、パスワードの環境変数', 'stanceKey'),
+        field('スキーマレジストリの URL', 'schemaUrl'), field('スキーマの subject', 'schemaSubject'),
+        field('互換性のないスキーマのファイル', 'schemaFile'))],
     'ファイルを作る', v => {
       const json = JSON.stringify(Logic.kafkaConfig(v), null, 2);
       out.replaceChildren(h('a', { class: 'button primary', download: 'kafka.json',
@@ -39,7 +59,7 @@ pages['kafka-config'] = async () => {
           }, false) }, 'サーバーに保存')),
         h('pre', {}, json));
       translate(out);
-    })), out];
+    }, false)), out];
 };
 
 function aclCard(t) {
@@ -53,7 +73,7 @@ function aclCard(t) {
         h('span', { class: 's ' + (e.gained ? 'HIGH' : 'MEDIUM') }, e.gained ? '増える' : '減る'), e.principal, e.topic,
         e.operation === 'READ' ? '読み取り' : '書き込み']), '変わる権限はありません'));
       translate(out);
-    }), out);
+    }, false), out);
 }
 
 // 利用者を止めるのは人。止めた直後に始めて、読めなくなるまで5秒ごとに確かめる (最大10分)

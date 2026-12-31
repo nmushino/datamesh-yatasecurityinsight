@@ -13,6 +13,7 @@ import io.quarkusdroneshop.yata.infrastructure.engine.KafkaProbe;
 import io.quarkusdroneshop.yata.infrastructure.engine.LoadGuard;
 import io.quarkusdroneshop.yata.infrastructure.engine.McpScan;
 import io.quarkusdroneshop.yata.infrastructure.engine.PostgresScan;
+import io.quarkusdroneshop.yata.infrastructure.engine.TechScan;
 import io.quarkusdroneshop.yata.infrastructure.engine.Trivy;
 import io.quarkusdroneshop.yata.infrastructure.engine.Zap;
 import io.quarkusdroneshop.yata.model.EngineResult;
@@ -88,6 +89,27 @@ public class Engines {
                             versionsUrl.orElse(""), releaseUrl.orElse("")))
                     .scan(target, web(web, token, approvedBy), stage,
                             web.path("screenshots").asBoolean() ? shots : null));
+        }
+        if (web != null) {
+            stage.accept("使われている技術の解析");
+            List<String> pages = new ArrayList<>();
+            web.path("screens").forEach(s -> pages.add(s.asText()));
+            try {
+                results.add(TechScan.result(trivy, offline, target,
+                        TechScan.detect(web.path("baseUrl").asText(), token, pages), mode));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("技術の解析を中断しました");
+            } catch (IOException | IllegalArgumentException e) {
+                results.add(TechScan.failed(target, mode, e.getMessage()));
+            }
+        }
+        JsonNode repo = config.get("repo");
+        if (repo != null) {
+            stage.accept("Git リポジトリの解析");
+            String env = repo.path("tokenEnv").asText("");
+            results.add(Trivy.repository(trivy, offline, target, repo.path("url").asText(),
+                    env.isEmpty() ? null : System.getenv(env), mode));
         }
         JsonNode api = config.get("api");
         if (api != null && web != null) {

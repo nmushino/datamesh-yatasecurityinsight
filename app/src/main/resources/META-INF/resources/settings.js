@@ -103,7 +103,7 @@ const Editor = (() => {
 
   // 画面、イメージ、Kafka の設定。入力欄にない項目 (画面キャプチャ、調べる時間など) は残す
   function basic(config, target) {
-    const web = config.web || {}, login = web.login || {}, image = config.image || {}, kafka = config.kafka || {};
+    const web = config.web || {}, login = web.login || {}, image = config.image || {}, kafka = config.kafka || {}, repo = config.repo || {};
     const boxes = {};
     const text = (key, label, value, attrs = {}) => h('label', {}, label,
       boxes[key] = h('input', { value: value ?? '', ...attrs }));
@@ -129,11 +129,15 @@ const Editor = (() => {
           '1行に「正規表現 理由」'))),
       image: grid(text('image', 'イメージ', image.ref),
       text('publicKey', '署名の公開鍵のファイル名', image.publicKey)),
-      kafka: grid(text('kafka', 'Kafka の試験の設定ファイル名', kafka.configFile)) };
+      repo: h('div', {}, part('Git リポジトリ (渡すと、依存する部品と秘密情報を調べます)',
+        hint(text('repoUrl', 'リポジトリの URL', repo.url, { placeholder: 'https://github.com/組織/名前' }), 'https だけです'),
+        hint(text('repoTokenEnv', '読み取りトークンの環境変数', repo.tokenEnv, secret), '非公開のリポジトリだけ'))),
+      kafka: h('div', {}, grid(text('kafka', 'Kafka の試験の設定ファイル名', kafka.configFile)),
+        h('p', {}, link('#kafka-config', 'Kafka の設定ファイルを画面で作る'))) };
     const value = () => {
       const v = Object.fromEntries(Object.entries(boxes).map(([k, b]) => [k, b.value.trim()]));
       const lines = s => s.split('\n').map(l => l.trim()).filter(Boolean);
-      const out = { web: null, image: null, kafka: null };
+      const out = { web: null, image: null, kafka: null, repo: null };
       if (v.baseUrl) {
         out.web = { startPath: '/', maxMinutes: 5, ...web, baseUrl: v.baseUrl, screens: lines(v.screens),
           excludes: lines(v.excludes).map(l => ({ pattern: l.split(/\s+/)[0], reason: l.split(/\s+/).slice(1).join(' ') })) };
@@ -147,6 +151,7 @@ const Editor = (() => {
         else delete out.image.publicKey;
       }
       if (v.kafka) out.kafka = { ...kafka, configFile: v.kafka };
+      if (v.repoUrl) out.repo = { url: v.repoUrl, ...(v.repoTokenEnv ? { tokenEnv: v.repoTokenEnv } : {}) };
       return out;
     };
     // 書き方の例を、空の欄にだけ入れる。保存はしない
@@ -204,7 +209,7 @@ pages.settings = async function (name) {
     else location.hash = '#target/' + t.name;
   }, 'primary'));
   const panels = { 画面: [basic.groups.web, saveBasic()], イメージ: [basic.groups.image, saveBasic()],
-    Kafka: [basic.groups.kafka, saveBasic()] };
+    Git: [basic.groups.repo, saveBasic()], Kafka: [basic.groups.kafka, saveBasic()] };
   if (t.environment === '検証') {
     const parts = Editor.kinds.map(kind => [kind, Editor.section(kind, t.config[kind])]);
     const saveTests = () => h('div', { class: 'actions' }, button('保存', async () => {

@@ -368,8 +368,9 @@ const title = (text, ...right) => h('div', { class: 'head' }, h('h1', {}, text),
 const field = (label, name, attrs = {}) => h('label', {}, label, h('input', { name, ...attrs }));
 const choose = (label, name, options) => h('label', {}, label,
   h('select', { name }, options.map(([v, t]) => h('option', { value: v }, t))));
-function form(children, submit, fn) {
-  return h('form', { onsubmit: act(e => fn(Object.fromEntries(new FormData(e.target)))) },
+// done が false なら、送信の後に描き直さない (作った結果を画面に残す)
+function form(children, submit, fn, done) {
+  return h('form', { onsubmit: act(e => fn(Object.fromEntries(new FormData(e.target))), done) },
     h('div', { class: 'grid' }, children), h('div', { class: 'actions' },
       h('button', { type: 'submit', class: 'primary' }, submit)));
 }
@@ -452,39 +453,26 @@ const pages = {
   },
 
   async register() {
-    const lines = v => (v || '').split('\n').map(s => s.trim()).filter(Boolean);
+    const head = {};
+    const input = (key, label, attrs) => h('label', {}, label, head[key] = h('input', attrs));
     const parts = Editor.kinds.map(kind => [kind, Editor.section(kind)]);
-    return [title('診断対象登録'), card(null, form([
-      field('対象の名前 (英小文字、数字、-)', 'name', { required: true }), field('担当するサイト', 'site', { required: true }),
-      choose('環境', 'environment', [['検証', '検証'], ['本番', '本番']]),
-      field('画面の URL (パスなし)', 'baseUrl', { placeholder: 'https://app.example' }),
-      field('ログインの画面の URL', 'pageUrl'),
-      field('利用者名の環境変数', 'usernameEnv', { placeholder: 'YATA_SECRET_…' }),
-      field('パスワードの環境変数', 'passwordEnv', { placeholder: 'YATA_SECRET_…' }),
-      field('ログイン後にだけ出る文字', 'loggedInText'),
-      field('ワンタイムパスワードの環境変数 (使う場合)', 'totpEnv', { placeholder: 'YATA_SECRET_…' }),
-      harInput(),
-      h('label', {}, '登録する画面 (1行に1つ)', h('textarea', { name: 'screens', rows: 3 })),
-      h('label', {}, '調べないパス (1行に「正規表現 理由」)', h('textarea', { name: 'excludes', rows: 3 })),
-      field('イメージ', 'image', { placeholder: 'registry.example/app@sha256:…' }),
-      field('署名の公開鍵のファイル名', 'publicKey'),
-      field('Kafka の試験の設定ファイル名', 'kafka'),
-      h('p', {}, link('#kafka-config', 'Kafka の設定ファイルを画面で作る')),
-      h('div', { class: 'editor' }, Editor.layout(parts))],
-      '登録する', async v => {
-      const config = {};
-      if (v.baseUrl) {
-        config.web = { baseUrl: v.baseUrl, startPath: '/', maxMinutes: 5, screens: lines(v.screens),
-          excludes: lines(v.excludes).map(l => ({ pattern: l.split(/\s+/)[0], reason: l.split(/\s+/).slice(1).join(' ') })) };
-        if (v.pageUrl) config.web.login = { pageUrl: v.pageUrl, usernameEnv: v.usernameEnv,
-          passwordEnv: v.passwordEnv, loggedInText: v.loggedInText, checkPath: '/', totpEnv: v.totpEnv || undefined };
-      }
-      if (v.image) config.image = { ref: v.image, publicKey: v.publicKey || null };
-      if (v.kafka) config.kafka = { configFile: v.kafka };
-      for (const [kind, part] of parts) if (part.value()) config[kind] = part.value();
-      await api('/targets', 'POST', { name: v.name, site: v.site, environment: v.environment, config });
-      location.hash = '#target/' + v.name;
-    }), h('p', { class: 'muted' }, '管理者以外の登録は、管理者の承認の後で使えます。'))];
+    const basic = Editor.basic({});
+    return [title('診断対象登録'),
+      card(null, h('fieldset', { class: 'part' }, h('legend', {}, '対象の名前と担当'),
+        input('name', '対象の名前 (英小文字、数字、-)'), input('site', '担当するサイト'),
+        h('label', {}, '環境', head.environment = h('select', {},
+          ['検証', '本番'].map(v => h('option', { value: v }, translated(v))))))),
+      h('p', { class: 'muted' }, '下のボタンで項目を切り替えます。使う項目だけを入れてください。'),
+      Editor.tabs({ 画面: [basic.groups.web], イメージ: [basic.groups.image], Git: [basic.groups.repo],
+        Kafka: [basic.groups.kafka], 環境設定: Editor.layout(parts) }),
+      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'primary', onclick: act(async () => {
+        const name = head.name.value.trim();
+        const config = Object.fromEntries(Object.entries(basic.value()).filter(([, v]) => v));
+        for (const [kind, part] of parts) if (part.value()) config[kind] = part.value();
+        await api('/targets', 'POST', { name, site: head.site.value.trim(), environment: head.environment.value, config });
+        location.hash = '#target/' + name;
+      }, false) }, '登録する')),
+      h('p', { class: 'muted' }, '管理者以外の登録は、管理者の承認の後で使えます。')];
   },
 
   async target(name) {
@@ -647,6 +635,9 @@ const pages = {
         ['HIGH', 'MEDIUM', 'LOW'].map(s => h('span', { class: v.severityCounts[s] ? 'n' + s : null }, SEVERITY[s], h('b', {}, v.severityCounts[s]))),
         Object.entries(DIFF).map(([k, t]) => h('span', {}, t, h('b', {}, count(k)))))),
       r.operates && rows.length > 0 && advice(r.id),
+      r.results.some(x => x.engine === 'tech' && x.subjects.length) && card('使われている技術 (外から分かる範囲)',
+        table(['名前', '版', '分かった根拠'], r.results.find(x => x.engine === 'tech').subjects.map(line => line.split('\t'))),
+        h('p', { class: 'muted' }, '版を出していない部品と、サーバー側の部品のほとんどは、外からは分かりません。版の分かった JavaScript の部品だけを、公表済みの脆弱性と照合します。')),
       r.operates && r.results.some(x => x.engine === 'mcp-probe' && x.subjects.length) && card('MCP のツールの定義',
         h('p', { class: 'muted' }, 'この結果の定義を承認すると、次の診断から、定義が変わったツールと増えたツールを指摘します。'),
         form([], 'この定義を承認する', () => api(`/runs/${r.id}/mcp-pin`, 'POST'))),

@@ -19,6 +19,8 @@ public enum Kind {
             "KAFKA-PII-REACH", "KAFKA-AUTHZ-GROUP", "KAFKA-AUTHZ-CREATE", "KAFKA-AUTHZ-ALTER",
             "KAFKA-AUTHZ-DEFAULT", "KAFKA-AUTHZ-CLUSTER", "KAFKA-CFG-TLS-VERSION", "KAFKA-CFG-HOSTNAME",
             "KAFKA-CFG-AUTO-CREATE", "KAFKA-QUOTA")),
+    /** Git リポジトリを登録した対象だけ。 */
+    REPO(List.of("REPO-VULN", "REPO-SECRET")),
     /** OpenSCAP の結果を取り込んだ対象だけ。 */
     OS(List.of("OS-BASELINE"));
 
