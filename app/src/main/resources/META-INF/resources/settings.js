@@ -114,7 +114,9 @@ const Editor = (() => {
     const hint = (field, note) => { field.append(h('small', {}, note)); return field; };
     const secret = { placeholder: 'YATA_SECRET_…' };
     const groups = { web: h('div', {},
-      part('対象', hint(text('baseUrl', '画面の URL', web.baseUrl, { placeholder: 'https://app.example.com' }), 'パスは付けません')),
+      part('対象', h('div', { class: 'wide url-row' },
+        hint(text('baseUrl', '画面の URL', web.baseUrl, { placeholder: 'https://app.example.com' }), 'パスは付けません'),
+        target && recordBox(target, boxes), harInput(boxes))),
       part('ログイン (ログインがある場合)',
         text('pageUrl', 'ログインの画面の URL', login.pageUrl),
         hint(text('loggedInText', 'ログイン後にだけ出る文字', login.loggedInText), 'ログインできたことの確認に使います'),
@@ -122,8 +124,6 @@ const Editor = (() => {
         text('passwordEnv', 'パスワードの環境変数', login.passwordEnv, secret),
         hint(text('totpEnv', 'ワンタイムパスワードの環境変数', login.totpEnv, secret), '使う場合だけ')),
       part('調べる範囲',
-        target && h('div', { class: 'wide' }, recordBox(target, boxes)),
-        h('div', { class: 'wide' }, harInput(boxes)),
         hint(area('screens', '登録する画面', (web.screens || []).join('\n')), '1行に1つ'),
         hint(area('excludes', '調べないパス', (web.excludes || []).map(e => `${e.pattern} ${e.reason}`).join('\n')),
           '1行に「正規表現 理由」'))),

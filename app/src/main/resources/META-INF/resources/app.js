@@ -128,7 +128,8 @@ function harInput(fields) {
     add(form.excludes, found.excludes.map(p => `^${p.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}$ 操作の記録から除外`));
     note.textContent = `画面 ${found.screens.length}、除外 ${found.excludes.length}、API ${found.apis.length}: ${found.apis.join(', ')}`;
   }, false) });
-  return h('label', {}, '操作の記録 (HAR) から画面の一覧を作る', input, note);
+  input.hidden = true;
+  return h('div', { class: 'har' }, h('button', { type: 'button', onclick: () => input.click() }, '操作記録 (HAR) から取り込む'), input, note);
 }
 
 // 診断の前に、届くか、ログインできるか、所有確認の値があるかを確かめる
@@ -471,7 +472,7 @@ const pages = {
     const me = await api('/me');
     const basic = Editor.basic({}, me.admin && (() => head.environment.value));
     return [title('診断対象登録'),
-      card(null, h('fieldset', { class: 'part' }, h('legend', {}, '対象の名前と担当'),
+      card(null, h('fieldset', { class: 'part one-row' }, h('legend', {}, '対象の名前と担当'),
         input('name', '対象の名前 (英小文字、数字、-)'), input('site', '担当するサイト', { placeholder: '担当の名前 (URL ではありません)' }),
         h('label', {}, '環境', head.environment = h('select', {},
           ['検証', '本番'].map(v => h('option', { value: v }, translated(v))))))),
