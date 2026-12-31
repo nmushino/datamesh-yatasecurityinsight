@@ -250,3 +250,4 @@ fieldset.part.one-row{grid-template-columns:repeat(3,minmax(0,1fr))}@media(max-w
 fieldset.part .url-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}.url-row>label{flex:1 1 320px;margin:0}
 .url-row>button,.url-row>.record button,.url-row>.har{margin-top:1.6em}.url-row>.record{display:contents}
 .url-row>.record>:not(button){flex-basis:100%;order:1}.url-row>.har>div:empty{display:none}
+.config-json textarea{width:100%;box-sizing:border-box;font-family:ui-monospace,monospace;font-size:13px}

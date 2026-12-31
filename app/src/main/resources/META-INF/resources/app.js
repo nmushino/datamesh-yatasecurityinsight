@@ -65,6 +65,30 @@ const PATHS = {
   flask: 'M9 3h6M10 3v6l-5.5 9.500A1.700 1.700 0 0 0 6 21h12a1.700 1.700 0 0 0 1.500-2.500L14 9V3M7.500 15h9',
   check: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.500l2.800 2.800L16.500 9.500',
   pen: 'M4 20h4L19 9l-4-4L4 16v4zM13.500 6.500l4 4' };
+// 設定の表示。管理者は JSON のまま直せる。確かめるのはサーバー (画面で編集する場合と同じ)
+function configJson(t, me) {
+  const root = h('div', { class: 'config-json' });
+  const show = (...children) => { root.replaceChildren(...children.filter(Boolean)); translate(root); };
+  const text = JSON.stringify(t.config, null, 2);
+  const view = () => show(h('pre', {}, text),
+    me.admin && h('div', { class: 'actions' }, h('button', { type: 'button', onclick: edit }, 'JSON を直接編集')));
+  const edit = () => {
+    const box = h('textarea', { rows: Math.min(30, text.split('\n').length + 2), spellcheck: 'false', 'aria-label': translated('設定') }, text);
+    show(box, h('p', { class: 'muted' }, '項目を消すと、その診断の設定を外します。秘密の値は書かず、環境変数の名前を書きます。'),
+      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'primary', onclick: act(async () => {
+        let next;
+        try { next = JSON.parse(box.value); } catch (e) { throw new Error('JSON の形が正しくありません: ' + e.message); }
+        if (!next || typeof next !== 'object' || Array.isArray(next)) throw new Error('JSON の形が正しくありません: {…} で書きます');
+        const removed = Object.fromEntries(Object.keys(t.config).filter(k => !(k in next)).map(k => [k, null]));
+        const saved = await api(`/admin/targets/${encodeURIComponent(t.name)}/config`, 'PUT', { ...removed, ...next });
+        await render();
+        if (saved && saved.pending) say(translated('変更を申請しました。承認するまで使いません'));
+      }, false) }, '保存'), h('button', { type: 'button', onclick: view }, 'やめる')));
+  };
+  view();
+  return root;
+}
+
 // 対象の画面の見出し。名前とサイトは、押すとその場で変えられる
 async function targetHead(t, me) {
   const sites = me.admin ? [...new Set((await api('/targets')).map(x => x.site))].sort() : [];
@@ -499,7 +523,7 @@ const pages = {
         button('承認して使う', () => api(`/admin/targets/${t.name}/holds`, 'POST'), 'primary'),
         button('申請を取り下げる', () => api(`/admin/targets/${t.name}/holds`, 'DELETE'), 'danger'))),
     me.admin && t.environment === '検証' && t.status === 'ACTIVE' && t.config && t.config.kafka && await KafkaExpectation(t.name),
-    t.config && card('設定', h('pre', {}, JSON.stringify(t.config, null, 2)),
+    t.config && card('設定', configJson(t, me),
       h('div', { class: 'actions' },
         me.admin && t.environment === '検証' && h('a', { class: 'button', href: '#settings/' + t.name }, '設定を編集する'),
         // 巡回だけを実行して、画面の一覧を新しくする。指摘と合否は変えない
