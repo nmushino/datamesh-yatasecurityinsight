@@ -211,3 +211,17 @@ section.hero{padding:0;overflow:hidden;border:1px solid #dfe5ec;box-shadow:0 2px
 .tabs button{border:0;background:transparent;color:#41516a;border-radius:9px;padding:8px 22px;font-weight:600}
 .tabs button.selected{background:#1b57b8;color:#fff;box-shadow:0 1px 4px rgba(21,33,54,.2)}
 .tab-body[hidden],.tab-body [hidden]{display:none}
+button.switch{display:inline-flex;align-items:center;gap:10px;border:0;background:transparent;color:inherit;padding:6px 4px;font-weight:600}
+.switch .knob{position:relative;width:48px;height:26px;border-radius:999px;background:#b9c2ce;transition:background .15s}
+.switch .knob::after{content:'';position:absolute;top:4px;left:4px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
+.switch[aria-checked=true] .knob{background:#2563d9}
+.switch[aria-checked=true] .knob::after{left:26px}
+fieldset.part{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px;align-items:start;border:0;border-top:1px solid #e3e8ee;margin:0 0 8px;padding:14px 0 10px;min-width:0}
+fieldset.part:first-child{border-top:0;padding-top:0}
+fieldset.part legend{float:left;grid-column:1/-1;width:100%;padding:0;font-weight:700;color:#1b57b8}
+fieldset.part small{display:block;margin-top:4px;font-weight:400;font-size:12px;opacity:.65}
+fieldset.part textarea{min-height:110px}
+@media (max-width:640px){fieldset.part{grid-template-columns:minmax(0,1fr)}}
+.sample{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:12px;margin-bottom:6px}
+.sample span{font-size:12px}
+.sample+fieldset.part{border-top:0;padding-top:0}

@@ -103,16 +103,22 @@ const Editor = (() => {
       boxes[key] = h('input', { value: value ?? '', ...attrs }));
     const area = (key, label, value) => h('label', {}, label, boxes[key] = h('textarea', { rows: 3 }, value));
     const grid = (...fields) => h('div', { class: 'grid' }, fields);
-    const groups = { web: grid(
-      text('baseUrl', '画面の URL (パスなし)', web.baseUrl),
-      text('pageUrl', 'ログインの画面の URL', login.pageUrl),
-      text('usernameEnv', '利用者名の環境変数', login.usernameEnv, { placeholder: 'YATA_SECRET_…' }),
-      text('passwordEnv', 'パスワードの環境変数', login.passwordEnv, { placeholder: 'YATA_SECRET_…' }),
-      text('loggedInText', 'ログイン後にだけ出る文字', login.loggedInText),
-      text('totpEnv', 'ワンタイムパスワードの環境変数 (使う場合)', login.totpEnv, { placeholder: 'YATA_SECRET_…' }),
-      area('screens', '登録する画面 (1行に1つ)', (web.screens || []).join('\n')),
-      area('excludes', '調べないパス (1行に「正規表現 理由」)',
-        (web.excludes || []).map(e => `${e.pattern} ${e.reason}`).join('\n'))),
+    // 見出しごとに2列。説明はラベルに入れず、欄の下に置いて、欄の高さをそろえる
+    const part = (heading, ...fields) => h('fieldset', { class: 'part' }, h('legend', {}, heading), fields);
+    const hint = (field, note) => { field.append(h('small', {}, note)); return field; };
+    const secret = { placeholder: 'YATA_SECRET_…' };
+    const groups = { web: h('div', {},
+      part('対象', hint(text('baseUrl', '画面の URL', web.baseUrl, { placeholder: 'https://app.example.com' }), 'パスは付けません')),
+      part('ログイン (ログインがある場合)',
+        text('pageUrl', 'ログインの画面の URL', login.pageUrl),
+        hint(text('loggedInText', 'ログイン後にだけ出る文字', login.loggedInText), 'ログインできたことの確認に使います'),
+        text('usernameEnv', '利用者名の環境変数', login.usernameEnv, secret),
+        text('passwordEnv', 'パスワードの環境変数', login.passwordEnv, secret),
+        hint(text('totpEnv', 'ワンタイムパスワードの環境変数', login.totpEnv, secret), '使う場合だけ')),
+      part('調べる範囲',
+        hint(area('screens', '登録する画面', (web.screens || []).join('\n')), '1行に1つ'),
+        hint(area('excludes', '調べないパス', (web.excludes || []).map(e => `${e.pattern} ${e.reason}`).join('\n')),
+          '1行に「正規表現 理由」'))),
       image: grid(text('image', 'イメージ', image.ref),
       text('publicKey', '署名の公開鍵のファイル名', image.publicKey)),
       kafka: grid(text('kafka', 'Kafka の試験の設定ファイル名', kafka.configFile)) };
@@ -135,6 +141,14 @@ const Editor = (() => {
       if (v.kafka) out.kafka = { ...kafka, configFile: v.kafka };
       return out;
     };
+    // 書き方の例を、空の欄にだけ入れる。保存はしない
+    const examples = { baseUrl: 'https://app.example.com', pageUrl: 'https://app.example.com/login', loggedInText: 'ログアウト',
+      usernameEnv: 'YATA_SECRET_APP_USER', passwordEnv: 'YATA_SECRET_APP_PASSWORD',
+      screens: '/\n/orders\n/orders/1', excludes: '/logout ログアウトするため\n/admin/delete.* データを消すため' };
+    const sample = () => Object.entries(examples).forEach(([k, v]) => { if (!boxes[k].value.trim()) boxes[k].value = v; });
+    groups.web.prepend(h('div', { class: 'sample' },
+      h('button', { type: 'button', onclick: sample }, 'サンプルを入力'),
+      h('span', { class: 'muted' }, '空の欄だけに例を入れます。自分の対象の値に直してから保存してください。')));
     return { groups, value };
   }
 
@@ -173,8 +187,8 @@ pages.settings = async function (name) {
   const me = await api('/me');
   const back = h('a', { class: 'button', href: '#target/' + t.name }, '対象へ戻る');
   if (!me.admin || !t.config) return [title('権限がありません', back)];
-  const out = [title('設定の編集: ' + t.name, back)];
-  out.push(await ConfigApproval(t.name));
+  const approval = await ConfigApproval(t.name);
+  const out = [title('設定の編集: ' + t.name, approval.toggle, back), approval.card];
   const basic = Editor.basic(t.config);
   const saveBasic = () => h('div', { class: 'actions' }, button('保存', async () => {
     const saved = await api(`/admin/targets/${t.name}/config`, 'PUT', basic.value());
@@ -190,7 +204,7 @@ pages.settings = async function (name) {
         Object.fromEntries(parts.map(([kind, part]) => [kind, part.value()])));
       location.hash = '#target/' + t.name;
     }, 'primary'));
-    panels.DB = [...Editor.layout(parts.filter(p => p[0] !== 'mcp')),
+    panels['環境設定'] = [...Editor.layout(parts),
       t.config.iceberg && h('div', { class: 'actions' }, h('button', { type: 'button', onclick: act(async () => {
         const found = await api(`/targets/${t.name}/iceberg-tables`);
         parts.find(p => p[0] === 'iceberg')[1].add(found);
@@ -198,9 +212,8 @@ pages.settings = async function (name) {
       }, false) }, 'Iceberg のカタログから表を読み込む')),
       h('p', { class: 'muted' }, '権限の表を確定してある対象は、表の読み書きはその版を使います。列と行の制限は、ここの指定を使います。'),
       saveTests()];
-    panels.MCP = [...Editor.layout(parts.filter(p => p[0] === 'mcp')), saveTests()];
   } else {
-    panels.DB = panels.MCP = [h('p', {}, 'Postgres、Iceberg、MCP、BOLA の試験は、検証環境の対象だけで設定できます。')];
+    panels['環境設定'] = [h('p', {}, 'Postgres、Iceberg、MCP、BOLA の試験は、検証環境の対象だけで設定できます。')];
   }
   // BOLA は API の試験の一部なので、画面の下に置く
   if (t.environment === '検証' && t.config.web) {
@@ -277,16 +290,17 @@ const KafkaExpectation = async name => {
 const ConfigApproval = async name => {
   const c = await api(`/admin/targets/${name}/changes`);
   const pending = c.pending;
-  return card('設定の変更の承認',
-    h('p', { class: 'muted' }, c.required ? 'この対象は、下の設定の保存が申請になります。承認するまで使いません。'
-      : '下の設定は、保存するとすぐに使います。'),
+  const toggle = h('button', { type: 'button', role: 'switch', class: 'switch', 'aria-checked': String(c.required),
+    title: translated(c.required ? '設定の保存は申請になります。承認するまで使いません。' : '設定は、保存するとすぐに使います。'),
+    onclick: act(() => api(`/admin/targets/${name}/approval`, 'PUT', { required: !c.required })) },
+    h('span', { class: 'knob', 'aria-hidden': 'true' }), translated('承認してから使う'));
+  // 申請も履歴もなければ、カードは出さない
+  return { toggle, card: (pending || c.history.length > 0) && card('設定の変更の承認',
     pending && h('p', { class: 'warn' }, `申請中: ${pending.by} ${time(pending.at)}`),
     pending && table(['項目', '今', '申請'], Object.entries(pending.items).map(([k, v]) => [k, v.before, v.after]), '違いはありません'),
     c.history.length > 0 && table(['版', '日時', '申請', '承認', '項目'],
       c.history.slice().reverse().map(v => [v.version, time(v.at), v.requestedBy, v.approvedBy, v.changed])),
-    h('div', { class: 'actions' },
-      pending && button('承認して使う', () => api(`/admin/targets/${name}/changes`, 'POST'), 'primary'),
-      pending && button('申請を取り下げる', () => api(`/admin/targets/${name}/changes`, 'DELETE'), 'danger'),
-      button(c.required ? '承認を不要にする' : '承認してから使うようにする',
-        () => api(`/admin/targets/${name}/approval`, 'PUT', { required: !c.required }))));
+    pending && h('div', { class: 'actions' },
+      button('承認して使う', () => api(`/admin/targets/${name}/changes`, 'POST'), 'primary'),
+      button('申請を取り下げる', () => api(`/admin/targets/${name}/changes`, 'DELETE'), 'danger'))) };
 };
