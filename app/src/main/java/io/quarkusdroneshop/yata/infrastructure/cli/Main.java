@@ -31,7 +31,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
  * 段階2のコマンド。終了コードは 0 合格、1 不合格、2 判定できない、64 使い方の誤り、70 実行の失敗。
- * 手元モードでは、参考 (問題なし) が 0、参考 (問題あり) が 1。
+ * 手元モードでは、参考 (問題なし) が 0、参考 (問題あり) が 1、参考 (判定できない) が 2。
  */
 @QuarkusMain
 public class Main implements QuarkusApplication {
@@ -168,7 +168,7 @@ public class Main implements QuarkusApplication {
         return switch (verdict.outcome()) {
             case PASS, REFERENCE_OK -> 0;
             case FAIL, REFERENCE_PROBLEM -> 1;
-            case UNDETERMINED -> 2;
+            case UNDETERMINED, REFERENCE_UNDETERMINED -> 2;
         };
     }
 

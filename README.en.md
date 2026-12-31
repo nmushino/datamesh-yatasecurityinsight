@@ -107,6 +107,8 @@ deploy/dummy.sh up image
 `deploy/dummy.sh up all` prepares everything, and `deploy/dummy.sh scan` scans the registered dummies one by one (this takes a while).
 `deploy/dummy.sh down` stops them all. Targets and results stay in Yata.
 
+Dummy targets can also be registered from "Configuration" → "Reset and dummies" (start them with `deploy/dummy.sh`). "Reset everything" on the same screen (administrators in local mode only) deletes targets and results. The operation log is kept.
+
 | Argument | Target | Port | Contents |
 |---|---|---|---|
 | `web` | `dummy-bad` / `dummy-fixed` | 18501 / 18502 | Screens with weaknesses / fixed |
@@ -127,7 +129,7 @@ deploy/dummy.sh up image
 
 The first screen is the Dashboard.
 
-1. Register a target under "Target sites" → "Register a site". Registrations by non-administrators need an administrator's approval.
+1. Register a target under "Targets" → "Register a target". Registrations by non-administrators need an administrator's approval.
 2. On the target's screen, place the ownership value on the target and press "Check the connection".
 3. For Postgres, open "Open the permission table", decide who may read, and confirm.
 4. Press "Scan now". Watch progress under "Status" and results under "Reports".
@@ -139,7 +141,7 @@ The first screen is the Dashboard.
 - Kafka tests must not be run against production clusters.
 - Authentication of Connect, Bridge and MirrorMaker, NetworkPolicy, encryption at rest and audit logs are not checked.
 - The settings screen creates Kafka configurations for mTLS and SCRAM. Add OAuth by hand.
-- Column and row permissions, BOLA, MCP, Postgres and Iceberg settings are given as JSON when the target is registered. There is no screen to change them later.
+- Postgres, Iceberg and MCP settings are entered on the target registration screen and under "Change test settings" on a target (administrators, verification targets only). BOLA is on the same screen (save the "API test" first). Web, image and Kafka settings cannot be changed after registration.
 - `deploy/ci/gate.sh` does not work yet where sign-in is enabled. The Tekton task has not been tried on a cluster.
 - Verified only against local practice environments, not against real platforms on OpenShift.
 - Not yet available: importing permissions from a data catalog, importing SARIF from other tools, importing RHACS results from the screen, a recording screen.

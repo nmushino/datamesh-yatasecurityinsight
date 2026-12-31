@@ -89,6 +89,9 @@ class JudgeTest {
         assertEquals(Outcome.REFERENCE_OK, outcome(List.of(trivy("local", FRESH), cosign(Status.PASSED))));
         assertEquals(Outcome.REFERENCE_PROBLEM,
                 outcome(List.of(trivy("local", FRESH, finding("HIGH", "a")), cosign(Status.PASSED))));
+        // 情報が古いだけの場合は、「問題あり」と分ける
+        assertEquals(Outcome.REFERENCE_UNDETERMINED,
+                outcome(List.of(trivy("local", null), cosign(Status.PASSED))));
     }
 
     @Test

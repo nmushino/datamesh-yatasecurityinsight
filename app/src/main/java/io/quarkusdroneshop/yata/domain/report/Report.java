@@ -300,13 +300,36 @@ public final class Report {
             String tone = switch (o) {
                 case FAIL, REFERENCE_PROBLEM -> " bad";
                 case PASS, REFERENCE_OK -> " good";
-                case UNDETERMINED -> "";
+                case UNDETERMINED, REFERENCE_UNDETERMINED -> "";
             };
             out = out.replace("<p class=\"verdict\">" + o.label() + "</p>",
                     "<p class=\"verdict" + tone + "\">" + o.label() + "</p>");
         }
         return name == null || name.isBlank() ? out
                 : out.replace(title, "<h1>" + text(name) + "</h1>\n<p>" + sub + "</p>");
+    }
+
+    /** 修正の連絡がある指摘の、表示する時点の状態を足す。行は 重要度、内容、場所、連絡、ひと言、状態。 */
+    public static String withFixes(String html, String date, List<String[]> rows) {
+        if (rows.isEmpty()) {
+            return html;
+        }
+        StringBuilder h = new StringBuilder("<h2>修正の連絡の状態 (").append(text(date)).append(" 時点)</h2>")
+                .append("<table><tr><th>重要度</th><th>内容</th><th>場所</th><th>連絡</th><th>対応の内容</th><th>状態</th></tr>");
+        for (String[] cells : rows) {
+            h.append("<tr>");
+            for (int i = 0; i < cells.length; i++) {
+                String cell = i == 0 ? SEVERITY.getOrDefault(cells[0], cells[0]) : cells[i];
+                h.append("<td>").append(text(cell)).append("</td>");
+            }
+            h.append("</tr>");
+        }
+        h.append("</table>");
+        int at = html.indexOf("<h2>優先して直すもの</h2>");
+        if (at < 0) {
+            at = html.lastIndexOf("</body>");
+        }
+        return at < 0 ? html + h : html.substring(0, at) + h + html.substring(at);
     }
 
     private static void list(StringBuilder h, List<String> items) {

@@ -88,7 +88,13 @@ Yata の画面を Yata で診断するには `deploy/local/self-check.sh` を実
 
 ## ZAP の検査ルールの更新
 
-`deploy/local/work/zap-addons/` に置いたアドオン (`.zap`) は、診断のコンテナに読み取り専用で足します。Yata は取得しません。
+`deploy/local/work/zap-addons/` に置いたアドオン (`.zap`) は、診断のコンテナに読み取り専用で足します。Yata が自動で取得することはありません。
+
+歯車の「設定」→「ZAP の検査ルール」の「最新のルールを取り込む」(管理者だけ) を押すと、`pscanrules` と `retire` の
+古いものを公式のリリース (`github.com/zaproxy/zap-extensions`) から取得し、大きさとハッシュ値が一覧と一致した場合だけ置きます。
+操作の記録に残ります。ハッシュ値は取得先と同じ一覧から読むため、一覧そのものの改ざんは防げません。
+インターネットに出られない環境では、手で置いてください。
+
 取得元は公式の一覧 `zaproxy/zap-admin` の `ZapVersions-2.17.xml` で、ハッシュ値を照合してから置きます。
 
 `deploy/podman.sh` で起動すると、診断のたびにこの一覧を読み、`pscanrules` と `retire` が最新かを確かめます。

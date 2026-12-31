@@ -126,8 +126,11 @@ public final class Judge {
             reasons.add("承認された除外 " + skipped + " 件は、件数に入れていません");
         }
         if (local || results.stream().anyMatch(r -> !"official".equals(r.mode()))) {
-            outcome = outcome == Verdict.Outcome.PASS ? Verdict.Outcome.REFERENCE_OK
-                    : Verdict.Outcome.REFERENCE_PROBLEM;
+            outcome = switch (outcome) {
+                case PASS -> Verdict.Outcome.REFERENCE_OK;
+                case UNDETERMINED -> Verdict.Outcome.REFERENCE_UNDETERMINED;
+                default -> Verdict.Outcome.REFERENCE_PROBLEM;
+            };
             reasons.add("手元モードの結果を含むため、参考扱いです");
         }
         return new Verdict(outcome, reasons, checks, notApplicable, Collections.unmodifiableMap(counts),

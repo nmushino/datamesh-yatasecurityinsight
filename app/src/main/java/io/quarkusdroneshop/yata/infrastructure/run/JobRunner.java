@@ -6,6 +6,7 @@ import io.quarkusdroneshop.yata.domain.schedule.Cycle;
 import io.quarkusdroneshop.yata.domain.verdict.Kind;
 import io.quarkusdroneshop.yata.domain.verdict.Verdict;
 import io.quarkusdroneshop.yata.infrastructure.data.Db;
+import io.quarkusdroneshop.yata.infrastructure.data.FixNotices;
 import io.quarkusdroneshop.yata.infrastructure.data.Permissions;
 import io.quarkusdroneshop.yata.model.EngineResult;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -48,6 +49,9 @@ public class JobRunner {
     private final Evaluator evaluator;
     private volatile Thread worker;
     private volatile boolean running;
+
+    @jakarta.inject.Inject
+    FixNotices fixes;
 
     @ConfigProperty(name = "yata.webhook-url")
     Optional<String> webhook;
@@ -163,6 +167,12 @@ public class JobRunner {
             finish(id, "DONE", null, evaluation.run());
             notifyOf(target, evaluation, before, results);
             notifyWidened(target, evaluation.run(), reachBefore, results);
+            long still = fixes.stillPresent(target,
+                    (String) db.first("SELECT mode FROM run WHERE id = ?", evaluation.run()).get("mode"),
+                    evaluation.run());
+            if (still > 0) {
+                notify(target, target + ": 修正の連絡があった指摘のうち " + still + " 件が直っていません", evaluation.run());
+            }
         } catch (IOException | SQLException | RuntimeException e) {
             boolean stopped = db.stopped();
             // 例外の文は画面に出るので、長さを限る

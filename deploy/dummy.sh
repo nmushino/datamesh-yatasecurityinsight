@@ -98,7 +98,7 @@ up_image() {
     sleep 1
   done
   [[ -n $digest ]] || { echo "レジストリを起動できません" >&2; exit 1; }
-  register image "localhost:15055/signed@$digest"
+  register image
 }
 
 mkdir -p "$DATA"; chmod 755 "$DATA"

@@ -88,7 +88,13 @@ To scan Yata's own screens with Yata, run `deploy/local/self-check.sh`.
 
 ## Updating ZAP rules
 
-Add-ons (`.zap`) placed in `deploy/local/work/zap-addons/` are mounted read-only into the scan container. Yata does not download them.
+Add-ons (`.zap`) placed in `deploy/local/work/zap-addons/` are mounted read-only into the scan container. Yata never downloads them on its own.
+
+Pressing "Get the latest rules" under the gear's "Configuration" → "ZAP scan rules" (administrators only) downloads the outdated ones of
+`pscanrules` and `retire` from the official releases (`github.com/zaproxy/zap-extensions`) and places them only if size and hash match the list.
+It is recorded in the operation log. The hashes come from the same list as the download addresses, so tampering with the list itself cannot be detected.
+Without internet access, place them by hand.
+
 Get them from the official list `ZapVersions-2.17.xml` in `zaproxy/zap-admin` and verify the hash first.
 
 When started with `deploy/podman.sh`, each scan reads this list and checks that `pscanrules` and `retire` are current.

@@ -1,0 +1,210 @@
+package io.quarkusdroneshop.yata.infrastructure.web;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import io.quarkusdroneshop.yata.infrastructure.data.Db;
+import io.quarkusdroneshop.yata.infrastructure.run.Targets;
+import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+
+/**
+ * 練習用の対象の登録と、初期化。どちらも手元モードだけで使う。
+ * ダミーの起動は deploy/dummy.sh が行う。ここでは登録と、所有確認の値の受け渡しだけをする。
+ */
+@Path("/api/admin")
+public class DummyApi {
+
+    private static final String CONFIRM = "初期化する";
+    private static final String SITE = "dummy";
+
+    public record Kind(String kind) {}
+
+    public record Reset(String confirm) {}
+
+    private final Db db;
+    private final Caller caller;
+
+    @ConfigProperty(name = "yata.mode")
+    String mode;
+    /** このリポジトリの場所。手元の起動でだけ指定する。 */
+    @ConfigProperty(name = "yata.dummy-home")
+    Optional<String> home;
+    @ConfigProperty(name = "yata.files-dir")
+    String filesDir;
+
+    DummyApi(Db db, Caller caller) {
+        this.db = db;
+        this.caller = caller;
+    }
+
+    @GET
+    @Path("/dummy")
+    public Map<String, Object> available() {
+        caller.admin();
+        return Map.of("dummy", local() && home.isPresent(), "reset", local());
+    }
+
+    @POST
+    @Path("/dummy")
+    public List<String> register(Kind body) throws IOException {
+        caller.admin();
+        if (!local() || home.isEmpty()) {
+            throw new BadRequestException("ダミーの登録は、手元の開発用の起動だけで使えます");
+        }
+        var root = java.nio.file.Path.of(home.get()).toAbsolutePath();
+        var data = root.resolve("deploy/local/work/dummy");
+        Files.createDirectories(data);
+        List<String> names = new ArrayList<>();
+        for (var target : targets(body.kind(), root, data).entrySet()) {
+            add(target.getKey(), Db.tree(target.getValue()), data);
+            names.add(target.getKey());
+        }
+        db.audit(caller.name(), "ダミーの登録", null, String.join(", ", names));
+        return names;
+    }
+
+    /** 対象と結果を消す。操作の記録、担当サイト、ログインと影響シミュレーションの設定は残す。 */
+    @POST
+    @Path("/reset")
+    public void reset(Reset body) {
+        caller.admin();
+        if (!local()) {
+            throw new BadRequestException("初期化は、手元モードだけで使えます");
+        }
+        if (!CONFIRM.equals(body.confirm())) {
+            throw new BadRequestException("確認の言葉が違います");
+        }
+        if (db.first("SELECT 1 AS x FROM job WHERE status IN ('QUEUED', 'RUNNING') LIMIT 1") != null) {
+            throw new BadRequestException("診断の実行中と待ちがある間は、初期化できません");
+        }
+        // 1つの文にまとめ、途中で失敗した時に一部だけ消えないようにする
+        db.update("TRUNCATE screenshot, job, schedule, fix_notice, finding, exclusion, notification, run, target");
+        db.update("DELETE FROM setting WHERE key IN ('datapaths', 'detection') OR key LIKE 'apitest:%' "
+                + "OR key LIKE 'authz:%' OR key LIKE 'permissions:%' OR key LIKE 'permdraft:%' "
+                + "OR key LIKE 'mcppin:%'");
+        db.audit(caller.name(), "初期化", null, null);
+    }
+
+    private boolean local() {
+        return "local".equals(mode);
+    }
+
+    /** 所有確認の値は、前に渡した値があれば使い直す。起動済みの Postgres のダミーが、そのまま使えるように。 */
+    private void add(String name, JsonNode config, java.nio.file.Path data) throws IOException {
+        var file = data.resolve(name + ".token");
+        Map<String, Object> saved = db.first("SELECT site, ownership_token FROM target WHERE name = ?", name);
+        if (saved != null) {
+            if (SITE.equals(saved.get("site"))) {
+                Files.writeString(file, (String) saved.get("ownership_token"));
+            }
+            return;
+        }
+        Targets.validate(config);
+        String token = Files.exists(file) ? Files.readString(file).strip() : "";
+        if (!token.matches("yata-owner-[0-9a-f]{48}")) {
+            byte[] random = new byte[24];
+            new SecureRandom().nextBytes(random);
+            token = "yata-owner-" + HexFormat.of().formatHex(random);
+        }
+        db.update("INSERT INTO target (name, site, environment, status, config, ownership_token, requested_by, "
+                + "approved_by) VALUES (?, ?, '検証', 'ACTIVE', ?::jsonb, ?, ?, ?) ON CONFLICT DO NOTHING",
+                name, SITE, config, token, caller.name(), caller.name());
+        Files.writeString(file, token);
+    }
+
+    private Map<String, Object> targets(String kind, java.nio.file.Path root, java.nio.file.Path data)
+            throws IOException {
+        Map<String, Object> targets = new LinkedHashMap<>();
+        switch (kind == null ? "" : kind) {
+            case "web" -> {
+                for (JsonNode p : Db.JSON.readTree(Files.readString(root.resolve("dummy/patterns.json")))) {
+                    String url = "http://localhost:" + p.path("port").asInt();
+                    Map<String, Object> web = new LinkedHashMap<>(Map.of("baseUrl", url, "startPath", "/",
+                            "maxMinutes", 3, "screens", List.of(),
+                            "excludes", List.of(Map.of("pattern", "/logout", "reason", "ログアウトする"))));
+                    if (!"none".equals(p.path("login").asText())) {
+                        web.put("login", Map.of("pageUrl", url + "/", "usernameEnv", secret("USER"),
+                                "passwordEnv", secret("PASSWORD"), "loggedInText", "ログイン中", "checkPath", "/"));
+                    }
+                    targets.put(p.path("name").asText(), Map.of("web", web));
+                }
+            }
+            case "data" -> data(targets);
+            case "kafka" -> {
+                if (!Files.exists(java.nio.file.Path.of(filesDir).resolve("probe.json"))) {
+                    throw new BadRequestException("先に deploy/dummy.sh up kafka を実行してください");
+                }
+                targets.put("dummy-kafka", Map.of("kafka", Map.of("configFile", "probe.json")));
+            }
+            case "image" -> targets.put("dummy-image", Map.of("image", Map.of("ref", image(data))));
+            default -> throw new BadRequestException("web、data、kafka、image のどれかを指定してください");
+        }
+        return targets;
+    }
+
+    /** 試験用のレジストリが出した sha256 を読む。 */
+    private static String image(java.nio.file.Path data) throws IOException {
+        var log = data.resolve("registry.log");
+        if (Files.exists(log)) {
+            for (String line : Files.readAllLines(log)) {
+                String[] part = line.split(" ");
+                if (part.length == 2 && "signed".equals(part[0]) && part[1].matches("sha256:[0-9a-f]{64}")) {
+                    return "localhost:15055/signed@" + part[1];
+                }
+            }
+        }
+        throw new BadRequestException("先に deploy/dummy.sh up image を実行してください");
+    }
+
+    private static String secret(String name) {
+        return "YATA_SECRET_DUMMY_" + name;
+    }
+
+    private static Map<String, Object> role(String name, String user) {
+        return Map.of("name", name, "userEnv", secret(user), "passwordEnv", secret("DB_PASSWORD"));
+    }
+
+    private static Map<String, Object> table(String name, boolean pii, List<String> read, List<String> write) {
+        Map<String, Object> table = new LinkedHashMap<>(Map.of("name", name, "pii", pii, "read", read));
+        if (write != null) {
+            table.put("write", write);
+        }
+        return table;
+    }
+
+    /** データ基盤の練習用。弱点ありと直した形の組。 */
+    private static void data(Map<String, Object> targets) {
+        List<String> both = List.of("一般", "管理者");
+        List<String> admin = List.of("管理者");
+        var roles = List.of(role("一般", "DB_USER"), role("管理者", "DB_ADMIN"));
+        var tables = List.of(table("public.orders", false, both, admin), table("public.customers", true, admin, admin));
+        var administrator = Map.of("name", "管理者", "tokenEnv", secret("MCP_ADMIN"));
+        var user = Map.of("name", "一般", "tokenEnv", secret("MCP_USER"));
+        var cold = List.of(table("sales.orders", false, both, null), table("sales.customers", true, admin, null));
+        var tools = List.of(Map.of("name", "search_orders", "allow", both),
+                Map.of("name", "delete_order", "allow", admin));
+        int step = 0;
+        for (String suffix : List.of("bad", "fixed")) {
+            targets.put("dummy-pg-" + suffix, Map.of("postgres", Map.of("host", "localhost", "port", 18508 + step,
+                    "database", "shop", "roles", roles, "tables", tables)));
+            targets.put("dummy-iceberg-" + suffix, Map.of("iceberg", Map.of(
+                    "baseUrl", "http://localhost:" + (18510 + step), "namespace", "sales",
+                    "roles", List.of(administrator, user), "tables", cold)));
+            targets.put("dummy-mcp-" + suffix, Map.of("mcp", Map.of(
+                    "baseUrl", "http://localhost:" + (18506 + step), "path", "/mcp",
+                    "roles", List.of(user, administrator), "tools", tools)));
+            step++;
+        }
+    }
+}

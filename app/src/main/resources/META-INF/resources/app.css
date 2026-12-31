@@ -150,3 +150,15 @@ textarea{width:100%;box-sizing:border-box;font:12px/1.6 ui-monospace,Menlo,monos
 .advice .reason{display:block;color:#56616c;font-size:.92em}.advice .reason b{margin-right:8px;padding:0 6px;border-radius:4px;background:#eef2f7;font-size:.9em}
 .failed-row{display:flex;align-items:center;justify-content:space-between;gap:12px;overflow-wrap:anywhere}.failed-row button{flex:none}
 td a[href^="#target/"]{white-space:nowrap}.failed-row{min-width:11em}
+
+/* 修正の連絡の印 */
+.fix { display: inline-block; padding: 2px 8px; border-radius: 10px; border: 1px solid currentColor; font-size: 12px; white-space: nowrap; }
+.fix.confirmed { color: #1a7f4b; }
+.fix.still_present { color: #c0261b; font-weight: bold; }
+.fix.reported { color: #1a4f9c; }
+
+/* 試験の設定の入力欄 */
+.editor, .grid > .editor { grid-column: 1 / -1; }
+.editor table input:not([type=checkbox]) { min-width: 9em; }
+label.pick { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; white-space: nowrap; }
+label.pick input { width: auto; }

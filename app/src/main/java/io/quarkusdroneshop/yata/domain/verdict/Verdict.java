@@ -9,7 +9,8 @@ public record Verdict(Outcome outcome, List<String> reasons, List<CheckResult> c
 
     public enum Outcome {
         PASS("合格"), FAIL("不合格"), UNDETERMINED("判定できない"),
-        REFERENCE_OK("参考 (問題なし)"), REFERENCE_PROBLEM("参考 (問題あり)");
+        REFERENCE_OK("参考 (問題なし)"), REFERENCE_PROBLEM("参考 (問題あり)"),
+        REFERENCE_UNDETERMINED("参考 (判定できない)");
 
         private final String label;
 

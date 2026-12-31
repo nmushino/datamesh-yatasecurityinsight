@@ -1,5 +1,7 @@
 package io.quarkusdroneshop.yata.infrastructure.web;
 
+import io.quarkusdroneshop.yata.infrastructure.run.Targets;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.quarkusdroneshop.yata.infrastructure.engine.ApiProbe;
 import io.quarkusdroneshop.yata.infrastructure.engine.AuthzProbe;
 import io.quarkusdroneshop.yata.infrastructure.data.Db;
@@ -106,7 +108,7 @@ public class AdminApi {
             throw new NotFoundException();
         }
         // 外部キーの順に消す
-        for (String table : new String[] {"schedule", "job", "exclusion", "notification", "finding", "run"}) {
+        for (String table : new String[] {"schedule", "job", "exclusion", "notification", "fix_notice", "finding", "run"}) {
             db.update("DELETE FROM " + table + " WHERE target = ?", name);
         }
         db.update("DELETE FROM setting WHERE key IN (?, ?, ?)", "apitest:" + name, "permissions:" + name,
@@ -139,7 +141,7 @@ public class AdminApi {
         // 外部キーは文の終わりに確かめられるので、1つの文でまとめて変える
         StringBuilder sql = new StringBuilder("WITH t AS (UPDATE target SET name = ? WHERE name = ?)");
         List<Object> values = new ArrayList<>(List.of(to, name));
-        for (String table : new String[] {"run", "finding", "exclusion", "notification", "schedule", "job"}) {
+        for (String table : new String[] {"run", "finding", "fix_notice", "exclusion", "notification", "schedule", "job"}) {
             sql.append(", ").append(table).append("_renamed AS (UPDATE ").append(table)
                     .append(" SET target = ? WHERE target = ?)");
             values.add(to);
@@ -150,6 +152,49 @@ public class AdminApi {
             db.update("UPDATE setting SET key = ? WHERE key = ?", prefix + to, prefix + name);
         }
         db.audit(caller.name(), "対象の名前の変更", to, "変更前: " + name);
+    }
+
+    /**
+     * Postgres、Iceberg、MCP の試験の設定を変える。指定した項目だけを置き換え、null は外す。
+     * 画面、イメージ、Kafka の設定は変えない。
+     */
+    @PUT
+    @Path("/targets/{name}/config")
+    public void configure(@PathParam("name") String name, Map<String, Object> body) {
+        caller.admin();
+        Map<String, Object> target = caller.target(name);
+        if (!"検証".equals(target.get("environment"))) {
+            throw new BadRequestException("MCP、Postgres、Iceberg の試験は、検証環境の対象だけで設定できます");
+        }
+        if (db.first("SELECT 1 AS x FROM job WHERE target = ? AND status IN ('QUEUED', 'RUNNING') LIMIT 1", name) != null) {
+            throw new BadRequestException("この対象は、実行を待っているか実行中です");
+        }
+        ObjectNode config = (ObjectNode) Db.tree(target.get("config")).deepCopy();
+        List<String> changed = new ArrayList<>();
+        for (var entry : body.entrySet()) {
+            if (!List.of("postgres", "iceberg", "mcp").contains(entry.getKey())) {
+                throw new BadRequestException("変えられるのは、Postgres、Iceberg、MCP の設定だけです");
+            }
+            var before = config.get(entry.getKey());
+            if (entry.getValue() == null) {
+                config.remove(entry.getKey());
+            } else {
+                config.set(entry.getKey(), Db.JSON.valueToTree(entry.getValue()));
+            }
+            if (!java.util.Objects.equals(before, config.get(entry.getKey()))) {
+                changed.add(entry.getKey());
+            }
+        }
+        if (changed.isEmpty()) {
+            return;
+        }
+        try {
+            Targets.validate(config);
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+        db.update("UPDATE target SET config = ?::jsonb WHERE name = ?", config.toString(), name);
+        db.audit(caller.name(), "試験の設定の変更", name, String.join(", ", changed));
     }
 
     public record Screenshots(boolean on) {}

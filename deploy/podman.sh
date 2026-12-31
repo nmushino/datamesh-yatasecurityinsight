@@ -53,7 +53,7 @@ case "${1:-up}" in
       quay.io/keycloak/keycloak:26.8.2 start-dev --import-realm >/dev/null
     for _ in $(seq 120); do curl -fs http://localhost:18400/realms/yata >/dev/null 2>&1 && break; sleep 2; done
     for _ in $(seq 60); do podman exec yata-db pg_isready -h 127.0.0.1 -U yata >/dev/null 2>&1 && break; sleep 1; done
-    YATA_HTTP_PORT=$PORT YATA_PUBLIC_URL=http://localhost:$PORT YATA_MODE=local \
+    YATA_DUMMY_HOME="$PWD" YATA_HTTP_PORT=$PORT YATA_PUBLIC_URL=http://localhost:$PORT YATA_MODE=local \
       YATA_DB_URL=jdbc:postgresql://localhost:15400/yata YATA_DB_USER=yata YATA_DB_PASSWORD=$PASS \
       YATA_OIDC_ISSUER=http://localhost:18400/realms/yata YATA_OIDC_CLIENT_SECRET=$PASS \
       YATA_ZAP_NETWORK="${YATA_ZAP_NETWORK:-host}" YATA_FILES_DIR="${YATA_FILES_DIR:-$PWD/deploy/local/work/files}" \

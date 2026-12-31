@@ -7,6 +7,7 @@ import io.quarkusdroneshop.yata.infrastructure.ai.Advisor;
 import io.quarkusdroneshop.yata.domain.verdict.Judge;
 import io.quarkusdroneshop.yata.domain.verdict.Kind;
 import io.quarkusdroneshop.yata.infrastructure.data.Db;
+import io.quarkusdroneshop.yata.infrastructure.data.FixNotices;
 import io.quarkusdroneshop.yata.infrastructure.run.Targets;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
@@ -42,6 +43,9 @@ public class Api {
 
     public record Assignment(String target, String engine, String fingerprint, String assignee) {}
 
+    public record Fix(long run, String engine, String fingerprint, String reportedBy, String reportedOn,
+                      String note) {}
+
     public record Exclusion(String target, String engine, String fingerprint, String reason, String expires) {}
 
     public record Name(String name) {}
@@ -53,6 +57,9 @@ public class Api {
     private final Db db;
     private final Caller caller;
     private final Advisor advisor;
+
+    @jakarta.inject.Inject
+    FixNotices fixes;
 
     @ConfigProperty(name = "yata.mode")
     String mode;
@@ -197,6 +204,7 @@ public class Api {
         String target = (String) run.get("target");
         List<Map<String, Object>> findings = new ArrayList<>();
         JsonNode diff = Db.tree(run.get("diff"));
+        Map<String, Map<String, Object>> notices = fixes.of(target, (String) run.get("mode"));
         for (String state : List.of("added", "continuing", "unconfirmed", "resolved")) {
             for (JsonNode item : diff.path(state)) {
                 String engine = item.path("engine").asText();
@@ -210,6 +218,7 @@ public class Api {
                 f.put("exclusion", db.first("SELECT id, status, reason, expires, requested_by, approved_by, "
                         + "self_approved FROM exclusion WHERE target = ? AND engine = ? AND fingerprint = ? "
                         + "ORDER BY id DESC LIMIT 1", target, engine, fingerprint));
+                f.put("fix", notices.get(engine + " " + fingerprint));
                 findings.add(f);
             }
         }
@@ -358,7 +367,22 @@ public class Api {
     @Produces(MediaType.TEXT_HTML + ";charset=UTF-8")
     public String report(@PathParam("id") long id) {
         Map<String, Object> run = runRow(id);
-        return Report.decorate((String) run.get("report"), (String) run.get("name"));
+        String html = Report.decorate((String) run.get("report"), (String) run.get("name"));
+        // 保存した本文は変えず、この結果にある指摘の今の状態を重ねる
+        var notices = fixes.of((String) run.get("target"), (String) run.get("mode"));
+        List<String[]> rows = new ArrayList<>();
+        JsonNode diff = Db.tree(run.get("diff"));
+        for (String state : List.of("added", "continuing", "unconfirmed", "resolved")) {
+            for (JsonNode item : diff.path(state)) {
+                var n = notices.get(item.path("engine").asText() + " " + item.path("finding").path("fingerprint").asText());
+                if (n != null) {
+                    rows.add(new String[] {(String) n.get("severity"), (String) n.get("summary"),
+                            (String) n.get("location"), n.get("reported_on") + " " + n.get("reported_by"),
+                            (String) n.get("note"), (String) n.get("label")});
+                }
+            }
+        }
+        return Report.withFixes(html, java.time.LocalDate.now().toString(), rows);
     }
 
     /** ほかの道具で読める形 (SARIF 2.1.0)。 */
@@ -415,6 +439,49 @@ public class Api {
         db.update("UPDATE finding SET assignee = ? WHERE target = ? AND engine = ? AND fingerprint = ?",
                 a.assignee(), a.target(), a.engine(), a.fingerprint());
         db.audit(caller.name(), "担当の記録", a.target(), a.fingerprint() + " → " + a.assignee());
+    }
+
+    /** 修正の連絡を記録する。同じ指摘にもう一度記録すると、そこから確かめ直す。 */
+    @PUT
+    @Path("/findings/fix")
+    public void fix(Fix f) {
+        Map<String, Object> run = runRow(f.run());
+        String target = (String) run.get("target");
+        caller.operated(target);
+        String by = f.reportedBy() == null ? "" : f.reportedBy().strip();
+        String note = f.note() == null ? "" : f.note().strip();
+        if (by.isEmpty() || by.length() > 100 || note.length() > 500) {
+            throw new BadRequestException("連絡してきた人は100文字まで、内容は500文字までで入れてください");
+        }
+        java.time.LocalDate on;
+        try {
+            on = java.time.LocalDate.parse(f.reportedOn());
+        } catch (java.time.DateTimeException | NullPointerException e) {
+            throw new BadRequestException("連絡の日付が必要です");
+        }
+        int added = db.update("INSERT INTO fix_notice (target, mode, engine, fingerprint, reported_by, reported_on, "
+                + "note, recorded_by, recorded_run) SELECT target, mode, engine, fingerprint, ?, ?::date, ?, ?, "
+                + "(SELECT max(id) FROM run r WHERE r.target = finding.target AND r.mode = finding.mode) FROM finding "
+                + "WHERE target = ? AND mode = ? AND engine = ? AND fingerprint = ? ON CONFLICT (target, mode, engine, "
+                + "fingerprint) DO UPDATE SET reported_by = excluded.reported_by, reported_on = excluded.reported_on, "
+                + "note = excluded.note, recorded_by = excluded.recorded_by, recorded_run = excluded.recorded_run",
+                by, on.toString(), note, caller.name(), target, run.get("mode"), f.engine(), f.fingerprint());
+        if (added == 0) {
+            throw new BadRequestException("指摘が見つかりません");
+        }
+        db.audit(caller.name(), "修正の連絡の記録", target, f.fingerprint() + " (" + by + "、" + on + ")");
+    }
+
+    @DELETE
+    @Path("/runs/{id}/fix/{engine}/{fingerprint}")
+    public void cancelFix(@PathParam("id") long id, @PathParam("engine") String engine,
+                          @PathParam("fingerprint") String fingerprint) {
+        Map<String, Object> run = runRow(id);
+        String target = (String) run.get("target");
+        caller.operated(target);
+        db.update("DELETE FROM fix_notice WHERE target = ? AND mode = ? AND engine = ? AND fingerprint = ?", target,
+                run.get("mode"), engine, fingerprint);
+        db.audit(caller.name(), "修正の連絡の取り消し", target, fingerprint);
     }
 
     @POST

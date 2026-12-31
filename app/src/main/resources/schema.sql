@@ -25,6 +25,20 @@ CREATE TABLE IF NOT EXISTS finding (
 );
 ALTER TABLE finding ADD COLUMN IF NOT EXISTS assignee text;
 ALTER TABLE finding ADD COLUMN IF NOT EXISTS due date;
+-- 指摘を直したという連絡。診断の結果と合否は変えず、表示の時に重ねる
+CREATE TABLE IF NOT EXISTS fix_notice (
+  target       text        NOT NULL,
+  mode         text        NOT NULL,
+  engine       text        NOT NULL,
+  fingerprint  text        NOT NULL,
+  reported_by  text        NOT NULL,
+  reported_on  date        NOT NULL,
+  note         text        NOT NULL DEFAULT '',
+  recorded_by  text        NOT NULL,
+  -- 記録した時点で最新だった診断。これより後の診断で確かめる
+  recorded_run bigint      NOT NULL,
+  PRIMARY KEY (target, mode, engine, fingerprint)
+);
 CREATE TABLE IF NOT EXISTS target (
   name            text PRIMARY KEY,
   site            text        NOT NULL,

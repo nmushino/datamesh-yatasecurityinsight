@@ -27,12 +27,12 @@ import org.xml.sax.SAXException;
 
 /**
  * ZAP の検査ルールのアドオン。置き場所にあるものをコンテナに足し、入っている版が公開版の最新かを確かめる。
- * ルールの日付は「最新だと最後に確かめた日時」にする。アドオンはここでは取得しない。
+ * ルールの日付は「最新だと最後に確かめた日時」にする。取得は {@link ZapRules} だけが行う。
  */
 public final class ZapAddons {
 
     /** 安全モードで指摘を出すルール。 */
-    private static final List<String> RULE_ADDONS = List.of("pscanrules", "retire");
+    static final List<String> RULE_ADDONS = List.of("pscanrules", "retire");
     private static final Pattern FILE = Pattern.compile("([A-Za-z0-9]+)-(?:release|beta|alpha)-([0-9][0-9.]*)\\.zap");
 
     private final Path directory;
@@ -167,7 +167,7 @@ public final class ZapAddons {
         }
     }
 
-    private static int compare(String a, String b) {
+    static int compare(String a, String b) {
         String[] x = a.split("\\.");
         String[] y = b.split("\\.");
         for (int i = 0; i < Math.max(x.length, y.length); i++) {

@@ -23,6 +23,7 @@ java -jar app/target/quarkus-app/quarkus-run.jar <command> ...
 | `evaluate --target name --kind image,kafka --result result.json … --report folder` | Produce the verdict, `report.html` and `report.json` |
 
 `evaluate` exits with 0 for pass, 1 for fail and 2 when it cannot decide.
+Results in local mode are "Reference (no problem)", "Reference (problems)" or "Reference (undetermined)". The last means nothing failed but something, such as outdated rules, could not be confirmed.
 The report is HTML printable on A4. Make a PDF with the browser's print function.
 
 Environment variables: `YATA_MODE` (`local` by default; results are "for reference"), `YATA_DB_URL`, `YATA_DB_USER`, `YATA_DB_PASSWORD`,
@@ -92,10 +93,16 @@ It checks connection without authentication, the tools each role can see, suspic
 - Add `"bola":{"path":"/api/orders/{id}","ids":{"roleA":"1001","roleB":"2002"}}` to the API test settings to check that one user cannot read the other's ID (GET only).
 - Postgres table settings accept `"columns":{"email":["admin"]}` (roles allowed to read) and `"rowLimited":["user"]` (roles that should be row-restricted). Checked only when given. Row restriction is checked from the settings; no rows are read.
 - "Load tables from the target" in the permission table suggests personal data candidates from column names. A person sets the mark.
-- Choosing a HAR file when registering a site fills the screen and exclusion fields. The file is not uploaded.
+- Choosing a HAR file when registering a target fills the screen and exclusion fields. The file is not uploaded.
 
 ## Notification of permission changes, pinned MCP tools, SARIF
 
 - For targets with an access matrix, you are notified of the count when reach grows since the previous run.
 - Approving definitions on the MCP result screen makes later scans report changed and added tools (administrators only). Only hashes are kept, not descriptions.
 - SARIF 2.1.0 can be exported from the result screen.
+
+## Fix reports
+
+When someone tells you a finding is fixed, record it with "Fix reported" on the finding screen: who reported it, the date and what was done (operators of the site and administrators).
+A report alone does not count as fixed. The next scan sorts it into "Fix confirmed", "Still present" or "Cannot verify". "Still present" raises a notification.
+The result list and the printable report show the status as of the time you view them. Saved scan results and verdicts are not changed.

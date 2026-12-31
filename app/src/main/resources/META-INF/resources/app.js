@@ -14,7 +14,8 @@ const view = document.getElementById('view');
 const message = document.getElementById('message');
 const SEVERITY = { HIGH: '高', MEDIUM: '中', LOW: '低' };
 const OUTCOME = { PASS: '合格', FAIL: '不合格', UNDETERMINED: '判定できない',
-  REFERENCE_OK: '参考 (問題なし)', REFERENCE_PROBLEM: '参考 (問題あり)' };
+  REFERENCE_OK: '参考 (問題なし)', REFERENCE_PROBLEM: '参考 (問題あり)',
+  REFERENCE_UNDETERMINED: '参考 (判定できない)' };
 const DIFF = { added: '新規', continuing: '継続', unconfirmed: '未確認', resolved: '解消' };
 const STATUS = { QUEUED: '待っています', RUNNING: '実行中', DONE: '完了', FAILED: '失敗', STOPPED: '中止',
   PENDING: '承認待ち', ACTIVE: '有効', REJECTED: '却下', APPROVED: '承認', OPEN: '未対応', RESOLVED: '解消' };
@@ -297,6 +298,8 @@ async function shotCard(r) {
       h('a', { href: url(s), target: '_blank', rel: 'noopener' }, h('img', { src: url(s), alt: s.path, loading: 'lazy' })),
       h('figcaption', {}, h('span', { class: 'screenname' }, icon(SCREEN), s.path))))));
 }
+// 修正の連絡の印
+const fixMark = fix => fix ? h('span', { class: 'fix ' + fix.state.toLowerCase() }, fix.label) : '-';
 const card = (title, ...children) => h('section', {}, title && h('h2', {}, title), ...children);
 const title = (text, ...right) => h('div', { class: 'head' }, h('h1', {}, text), h('div', { class: 'actions' }, right));
 const field = (label, name, attrs = {}) => h('label', {}, label, h('input', { name, ...attrs }));
@@ -365,7 +368,7 @@ const pages = {
         await api('/admin/targets/' + encodeURIComponent(t.name), 'DELETE');
         await render();
       }, false) }, icon('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5'), '削除'));
-    return [title('診断対象サイト', (me.admin || me.operator) && h('a', { class: 'button primary', href: '#register' }, 'サイト登録')),
+    return [title('診断対象', (me.admin || me.operator) && h('a', { class: 'button primary', href: '#register' }, '診断対象登録')),
       h('section', { class: 'list' }, h('h2', {}, '登録済みの対象', h('span', { class: 'count' }, `${targets.length}件`)),
         table(['対象', 'サイト', '環境', '診断', '登録日時', '操作'], targets.map(t => [
           h('b', {}, link('#target/' + t.name, t.name)), t.site,
@@ -377,7 +380,8 @@ const pages = {
 
   async register() {
     const lines = v => (v || '').split('\n').map(s => s.trim()).filter(Boolean);
-    return [title('サイト登録'), card(null, form([
+    const parts = Editor.kinds.map(kind => [kind, Editor.section(kind)]);
+    return [title('診断対象登録'), card(null, form([
       field('対象の名前 (英小文字、数字、-)', 'name', { required: true }), field('担当するサイト', 'site', { required: true }),
       choose('環境', 'environment', [['検証', '検証'], ['本番', '本番']]),
       field('画面の URL (パスなし)', 'baseUrl', { placeholder: 'https://app.example' }),
@@ -392,12 +396,7 @@ const pages = {
       field('署名の公開鍵のファイル名', 'publicKey'),
       field('Kafka の試験の設定ファイル名', 'kafka'),
       h('p', {}, link('#kafka-config', 'Kafka の設定ファイルを画面で作る')),
-      h('label', {}, 'MCP サーバの試験の設定 (JSON。検証環境だけ)', h('textarea', { name: 'mcp', rows: 5,
-        placeholder: '{"baseUrl":"https://mcp.example","path":"/mcp","roles":[{"name":"一般","tokenEnv":"YATA_SECRET_…"}],"tools":[{"name":"search","allow":["一般"]}]}' })),
-      h('label', {}, 'Postgres の試験の設定 (JSON。検証環境だけ)', h('textarea', { name: 'postgres', rows: 5,
-        placeholder: '{"host":"db.example","port":5432,"database":"shop","roles":[{"name":"一般","userEnv":"YATA_SECRET_…","passwordEnv":"YATA_SECRET_…"}],"tables":[{"name":"public.orders","pii":false,"read":["一般"],"write":[]}]}' })),
-      h('label', {}, 'Iceberg の試験の設定 (JSON。検証環境だけ)', h('textarea', { name: 'iceberg', rows: 5,
-        placeholder: '{"baseUrl":"https://catalog.example","namespace":"sales","roles":[{"name":"一般","tokenEnv":"YATA_SECRET_…"}],"tables":[{"name":"sales.orders","pii":false,"read":["一般"]}]}' }))],
+      ...parts.map(([, part]) => part.node)],
       '登録する', async v => {
       const config = {};
       if (v.baseUrl) {
@@ -408,7 +407,7 @@ const pages = {
       }
       if (v.image) config.image = { ref: v.image, publicKey: v.publicKey || null };
       if (v.kafka) config.kafka = { configFile: v.kafka };
-      for (const k of ['mcp', 'postgres', 'iceberg']) if (v[k] && v[k].trim()) config[k] = JSON.parse(v[k]);
+      for (const [kind, part] of parts) if (part.value()) config[kind] = part.value();
       await api('/targets', 'POST', { name: v.name, site: v.site, environment: v.environment, config });
       location.hash = '#target/' + v.name;
     }), h('p', { class: 'muted' }, '管理者以外の登録は、管理者の承認の後で使えます。'))];
@@ -422,7 +421,8 @@ const pages = {
       location.hash = '#progress';
     }, 'primary')),
     card(null, h('p', {}, `サイト: ${t.site} / 環境: ${t.environment} / 状態: ${STATUS[t.status]}`)),
-    t.config && card('設定', h('pre', {}, JSON.stringify(t.config, null, 2))),
+    t.config && card('設定', h('pre', {}, JSON.stringify(t.config, null, 2)),
+      me.admin && t.environment === '検証' && h('p', {}, link('#settings/' + t.name, '試験の設定を変える'))),
     t.ownership_token && (t.config.web || t.config.mcp || t.config.postgres || t.config.iceberg) && card('所有の確認',
       (t.config.web || t.config.mcp) && h('p', {}, '対象の /.well-known/yata-scan-allowed に、次の値を置きます。'),
       t.config.postgres && h('p', {}, 'Postgres は、データベースの説明 (COMMENT ON DATABASE) に次の値を置きます。'),
@@ -520,13 +520,13 @@ const pages = {
         h('p', { class: 'muted' }, 'この結果の定義を承認すると、次の診断から、定義が変わったツールと増えたツールを指摘します。'),
         form([], 'この定義を承認する', () => api(`/runs/${r.id}/mcp-pin`, 'POST'))),
       ...screenCards(r),
-      card('指摘', h('div', { class: 'findings' }, table(['重要度', '指摘', '場所', '差分', '担当', '期限'], rows.map(f => [
+      card('指摘', h('div', { class: 'findings' }, table(['重要度', '指摘', '場所', '差分', '担当', '期限', '修正の連絡'], rows.map(f => [
         badge(f.finding.severity),
         [link(`#finding/${r.id}/${f.engine}/${f.finding.fingerprint}`, f.finding.summary +
           (!f.finding.evidence.cve && f.finding.evidence.rule ? ': ' + f.finding.evidence.rule : '')),
           f.finding.evidence.cve && [' ', cveRef(f.finding.evidence.cve)]],
         f.finding.location, DIFF[f.diff] + (f.exclusion && f.exclusion.status === 'APPROVED' ? ' (除外)' : ''),
-        f.record && f.record.assignee || '-', f.record && f.record.due || '-']), '指摘はありません'))),
+        f.record && f.record.assignee || '-', f.record && f.record.due || '-', fixMark(f.fix)]), '指摘はありません'))),
       reachCard(r.reach || []),
       covered && covered.missed.length > 0 && card('調べられなかった画面', h('ul', {}, covered.missed.map(m => h('li', {}, m)))),
       card('確認の一覧', table(['確認', '状態', '理由'], v.checks.map(c => [c.id,
@@ -548,6 +548,15 @@ const pages = {
       r.operates && advice(r.id, fingerprint),
       r.operates && card('担当', form([field('担当者', 'assignee', { value: f.record && f.record.assignee })], '記録する',
         v => api('/findings', 'PUT', { ...key, assignee: v.assignee || null }))),
+      (r.operates || f.fix) && card('修正の連絡', f.fix && h('p', {}, fixMark(f.fix),
+          ` ${f.fix.reported_on} ${f.fix.reported_by} ${f.fix.note}`),
+        r.operates && form([field('連絡してきた人', 'reportedBy', { required: true, maxlength: '100', value: f.fix && f.fix.reported_by }),
+          field('連絡の日付', 'reportedOn', { type: 'date', required: true, value: f.fix ? f.fix.reported_on : new Date().toLocaleDateString('sv-SE') }),
+          field('対応の内容 (チケット番号など)', 'note', { maxlength: '500', value: f.fix && f.fix.note })],
+          '修正の連絡あり', v => api('/findings/fix', 'PUT', { run: r.id, engine, fingerprint, ...v })),
+        r.operates && f.fix && h('div', { class: 'actions' }, button('連絡の記録を取り消す',
+          async () => { await api(`/runs/${r.id}/fix/${engine}/${fingerprint}`, 'DELETE'); reload(); })),
+        h('p', { class: 'muted' }, '連絡だけでは直ったことにしません。次の診断で確かめます。')),
       card('除外', e && h('p', {}, `${STATUS[e.status]}: ${e.reason} (期限 ${e.expires}、申請 ${e.requested_by}` +
           (e.approved_by ? `、判断 ${e.approved_by}` : '') + (e.self_approved ? '、自己承認' : '') + ')'),
         r.operates && form([field('理由', 'reason', { required: true }), field('期限', 'expires', { type: 'date', required: true })],
@@ -722,7 +731,7 @@ const pages = {
     // 影響シミュレーションとルール設定はだれでも開ける。ほかの項目は管理者だけ
     if (tab !== 'loss' && tab !== 'rules' && !me.admin) return [title('権限がありません')];
     const tabs = h('nav', { class: 'tabs', 'aria-label': '設定' }, [['rules', 'ルール設定'], ['loss', '影響シミュレーション'], ...(me.admin
-      ? [['status', '状態'], ['approvals', '承認待ち'], ['sites', '担当サイト'], ['audit', '操作の記録'], ['notify', '通知先'], ['login', 'ログイン']] : [])]
+      ? [['status', '状態'], ['approvals', '承認待ち'], ['sites', '担当サイト'], ['audit', '操作の記録'], ['notify', '通知先'], ['login', 'ログイン'], ['zap', 'ZAP の検査ルール'], ['reset', '初期化とダミー']] : [])]
       .map(([k, t]) => h('a', { href: '#admin/' + k, 'aria-current': k === tab ? 'page' : null }, t)));
     // どの項目も「設定」の見出し、タブ、中身の順。中身の見出しは一段下げる
     if (tab === 'loss' || tab === 'rules') {
@@ -761,6 +770,36 @@ const pages = {
         s.available ? h('div', { class: 'actions' }, s.off ? button('ログインを有効にする', set(false), 'primary')
           : button('ログインを外す (手元の開発用)', set(true), 'danger'))
           : h('p', { class: 'muted' }, 'ログインを外せるのは、手元モードで 127.0.0.1 だけで動かしているときです。'))];
+    } else if (tab === 'reset') {
+      const s = await api('/admin/dummy');
+      const add = kind => async () => { const names = await api('/admin/dummy', 'POST', { kind }); alert(translated(`${names.length}件のダミーを登録しました`)); };
+      body = [
+        s.dummy && card('ダミーを登録',
+          h('p', { class: 'muted' }, '練習用の対象を登録し、所有確認の値をダミーに渡します。ダミーの起動は deploy/dummy.sh up で行います。'),
+          h('div', { class: 'actions' }, button('Web のダミー', add('web')), button('データ基盤のダミー', add('data')),
+            button('Kafka のダミー', add('kafka')), button('イメージのダミー', add('image')))),
+        s.reset ? card('すべてを初期化',
+          h('p', {}, '対象、診断の結果、指摘、除外、定期実行、通知、権限の表、データの経路を消します。元に戻せません。'),
+          h('p', { class: 'muted' }, '操作の記録、担当サイト、ログインと影響シミュレーションの設定、ZAP のルールは残ります。'),
+          form([field('確認のため「初期化する」と入力', 'confirm', { required: true })], '初期化する', async v => {
+            await api('/admin/reset', 'POST', { confirm: v.confirm });
+            location.hash = '#';
+          })) : card('すべてを初期化', h('p', { class: 'muted' }, '初期化は、手元モードだけで使えます。'))];
+    } else if (tab === 'zap') {
+      let rules = [], problem = null;
+      try { rules = await api('/admin/zap-rules'); } catch (e) { problem = e.message; }
+      const old = rules.filter(r => r.behind);
+      const update = async () => {
+        const list = old.map(r => `${r.file} (${(r.size / 1e6).toFixed(1)} MB)`).join(', ');
+        if (!confirm(translated(`github.com/zaproxy/zap-extensions から取得します: ${list}`))) return;
+        await api('/admin/zap-rules', 'POST');
+        reload();
+      };
+      body = [card('ZAP の検査ルール',
+        h('p', { class: 'muted' }, '押した時だけ公式のリリースから取得し、大きさとハッシュ値が一覧と一致したものを、次の診断から使います。'),
+        problem ? h('p', {}, problem) : table(['ルール', '今の版', '公開版', '状態'],
+          rules.map(r => [r.name, r.installed || '', r.latest, r.behind ? '古い' : '最新'])),
+        old.length ? h('div', { class: 'actions' }, button('最新のルールを取り込む', update, 'primary')) : null)];
     } else if (tab === 'notify') {
       const s = await api('/admin/status');
       body = [card('通知先', h('p', {}, s.webhook ? '外部の送り先 (YATA_WEBHOOK_URL) を設定しています。'
