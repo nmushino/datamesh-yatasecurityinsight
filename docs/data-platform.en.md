@@ -110,7 +110,7 @@ Result screens and reports show, per table and role, whether it could actually r
 
 - "Create the Kafka settings file here" on target registration downloads an mTLS or SCRAM settings file. Add OAuth by hand.
 - On a Kafka target, entering a proposed ACL change shows permissions gained and lost. The cluster is not changed.
-- "Data paths" under "Tests" groups places holding the same data and shows differences per role.
+- "Data paths" under "More checks" groups places holding the same data and shows differences per role.
 - On Postgres and Iceberg targets, you can measure how long after disabling a user it can no longer read. It measures only while the screen is open.
 - The permission table can draft from text (local model). A person confirms it.
 - `deploy/ci/gate.sh` gates CI. **It does not work yet where sign-in is enabled.** The Tekton task has not been tried on a cluster.

@@ -45,7 +45,7 @@ It uses Trivy, cosign and Podman. Signature checks use a test registry listening
 ## Scanning web screens
 
 **Use only against targets you are permitted to test.** Place the same value as `ownershipToken` at `/.well-known/yata-scan-allowed` on the target.
-Without a match nothing is scanned. No attack requests are sent; only links are followed. Apps that change data just by opening a link are still affected.
+Without a match nothing is scanned. Unless active scanning is turned on, no attack requests are sent and only links are followed. Apps that change data just by opening a link are still affected.
 List those paths in `excludes`.
 
 ```json
@@ -64,6 +64,8 @@ List those paths in `excludes`.
   At most 60 screens are opened. Only sign-in forms that take user name and password together are supported.
 - Responses of another site's sign-in page (such as Keycloak) are not reported against the target.
   Forms without a password field (such as user name first) cannot be excluded.
+- For targets with a sign-in, personal-looking values are reported only if the same URL can be read without signing in.
+  A redirect to the sign-in page, 401, 403 and 404 are not reported. If this cannot be checked, or there is no sign-in, they are reported.
 - The verdict is made with `evaluate --kind web`. Coverage below 90% fails.
 
 End-to-end check:
@@ -74,7 +76,7 @@ deploy/local/e2e-stage3.sh
 
 ## API test
 
-"API test" under "Tests" calls the target's APIs in a test environment as each role, using reads (GET) only. It checks that anonymous or ordinary users cannot call APIs they must not, and looks for weaknesses in responses (cross-origin reads allowed, values that look like personal data, errors exposing internals, cacheable responses, type sniffing). Only whether the call succeeded and the kind of weakness are recorded, not bodies or values. Scanning a target with saved APIs also runs this test and includes it in findings, verdict and report (forbidden APIs and cross-origin reads are high; personal-looking values and errors medium; the rest low). If it cannot run, the result is "cannot decide". Results of "Try" in the tab are not included in reports. No update or delete APIs are called and no attack strings are sent.
+"API test" under "More checks" calls the target's APIs in a test environment as each role, using reads (GET) only. It checks that anonymous or ordinary users cannot call APIs they must not, and looks for weaknesses in responses (cross-origin reads allowed, values that look like personal data, errors exposing internals, cacheable responses, type sniffing). Only whether the call succeeded and the kind of weakness are recorded, not bodies or values. Scanning a target with saved APIs also runs this test and includes it in findings, verdict and report (forbidden APIs and cross-origin reads are high; personal-looking values and errors medium; the rest low). If it cannot run, the result is "cannot decide". Results of "Try" in the tab are not included in reports. No update or delete APIs are called and no attack strings are sent.
 
 ## MCP server test
 
@@ -109,7 +111,7 @@ The result list and the printable report show the status as of the time you view
 
 ## Importing external scan results (OpenSCAP, RHACS)
 
-Choose a file under "External scan results" on the target (administrators). It enters the verdict and report from the next scan.
+Choose a file under "Files and results added to scans" on the target (administrators). It enters the verdict and report from the next scan.
 
 | Import | Example |
 |---|---|
@@ -123,7 +125,7 @@ Choose a file under "External scan results" on the target (administrators). It e
 
 ## SARIF from other tools, pass conditions, evidence
 
-- **SARIF**: import it under "External scan results" on the target. It is shown for reference only unless you choose "Count in the verdict". Messages and code snippets are not read. Severity comes from `security-severity` (7+ High, 4+ Medium), otherwise `level` (error High, warning Medium).
+- **SARIF**: import it under "Files and results added to scans" on the target. It is shown for reference only unless you choose "Count in the verdict". Messages and code snippets are not read. Severity comes from `security-severity` (7+ High, 4+ Medium), otherwise `level` (error High, warning Medium).
 - **Pass conditions**: under "Rules", administrators can change the minimum screen coverage (50 to 100%). Verdicts made with a value other than 90% carry it in the rule version. The zero-High condition cannot be changed.
 - **Evidence**: "Audit evidence" on the target exports a JSON with permission table versions and approvers, pairs tried in the latest scan, verdict, exclusions and fix reports.
 
