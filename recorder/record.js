@@ -26,7 +26,7 @@ async function main() {
   spawn('Xvfb', [':99', '-screen', '0', '1280x800x24', '-nolisten', 'tcp'], {stdio: 'ignore'});
   for (let i = 0; i < 50 && !fs.existsSync('/tmp/.X11-unix/X99'); i++) await sleep(100);
   fs.writeFileSync('/tmp/vncpass', process.env.VNC_PASSWORD + '\n', {mode: 0o600});
-  spawn('x11vnc', ['-display', ':99', '-rfbport', '5900', '-localhost', '-forever', '-shared', '-quiet', '-noxdamage',
+  spawn('x11vnc', ['-display', ':99', '-rfbport', '5900', '-localhost', '-forever', '-shared', '-quiet', '-noxdamage', '-add_keysyms',
     '-passwdfile', '/tmp/vncpass'], {stdio: 'ignore'});
   spawn('websockify', ['--web', '/usr/share/novnc', '6080', 'localhost:5900'], {stdio: 'ignore'});
 

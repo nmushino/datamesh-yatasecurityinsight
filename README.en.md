@@ -189,7 +189,7 @@ The first screen is the Dashboard.
 - Technology analysis: for targets with a screen URL, lists components and versions visible from outside and matches JavaScript libraries with a known version against published vulnerabilities. Most server-side components cannot be seen.
 - Git repository analysis: register an https URL under "Git" to scan dependencies and secrets.
 - Not yet available: a direct connection to a data catalog (OpenMetadata).
-- "Record with a browser" works only in a local start. Build the image first with `podman build -t localhost/yata-recorder recorder` (downloads the Playwright image, several GB).
+- "Record with a browser" works only in a local start. Build the image first with `podman build -t localhost/yata-recorder recorder` (downloads the Playwright image, several GB). Rebuild it after `recorder/` changes.
 
 ## Documentation
 

@@ -48,7 +48,7 @@ public class Recorder {
                     + "podman build -t localhost/yata-recorder recorder");
         }
         String port = Containers.run(List.of(runner, "port", NAME, "6080"), Map.of()).out().strip();
-        return "http://" + port + "/vnc.html?autoconnect=1&resize=scale#password=" + password;
+        return "http://" + port + "/screen.html#password=" + password;
     }
 
     public synchronized List<Map<String, Object>> stop() throws IOException {

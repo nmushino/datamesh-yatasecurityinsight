@@ -188,7 +188,7 @@ deploy/dummy.sh up image
 - 使われている技術の解析: 画面の URL を登録した対象は、外から分かる部品と版を一覧にし、版の分かる JavaScript の部品を脆弱性と照合します。サーバー側の部品のほとんどは外から分かりません。
 - Git リポジトリの解析: 対象の「Git」に https の URL を登録すると、依存する部品と秘密情報を調べます。
 - まだないもの: データカタログ (OpenMetadata) への直接の接続。
-- 「ブラウザで記録する」は手元の起動だけで使えます。先に `podman build -t localhost/yata-recorder recorder` でイメージを作ります (Playwright のイメージなどを取得します。数 GB)。
+- 「ブラウザで記録する」は手元の起動だけで使えます。先に `podman build -t localhost/yata-recorder recorder` でイメージを作ります (Playwright のイメージなどを取得します。数 GB)。`recorder/` を更新したときは、作り直してください。
 
 ## ドキュメント
 
