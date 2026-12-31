@@ -75,7 +75,18 @@ const testPages = {
     const plan = saved.plan || { loginPath: '/login', roles: [], apis: [] };
     const result = saved.result;
     const names = ['未ログイン', ...plan.roles.map(r => r.name)];
-    const cell = (a, role) => {
+    // 管理者は、ますのチェックで「呼べてよい」を変えられる。下の欄に反映し、「保存する」で使う
+    const allow = (a, role) => me.admin && h('label', { class: 'pick' }, h('input', { type: 'checkbox', checked: a.allow.includes(role),
+      onchange: e => {
+        const now = JSON.parse(edit.value);
+        const api = now.apis.find(x => x.path === a.path);
+        if (!api) return;
+        api.allow = e.target.checked ? [...new Set([...api.allow, role])] : api.allow.filter(x => x !== role);
+        edit.value = JSON.stringify(now, null, 2);
+        say(translated('下の「保存する」で保存します'));
+      } }), translated('呼べてよい'));
+    const cell = (a, role) => h('div', {}, allow(a, role), verdict(a, role));
+    const verdict = (a, role) => {
       const r = result && result.cells.find(c => c.path === a.path && c.role === role);
       const should = a.allow.includes(role);
       if (!r) return h('span', { class: 'muted' }, should ? '呼べてよい' : '呼べない');

@@ -186,7 +186,8 @@ The first screen is the Dashboard.
 - Sign-in supports user name, password and one-time passwords (TOTP). SMS, push notifications and passkeys are not supported. TOTP has been tried only with the practice dummy, not with a real identity provider.
 - People are assigned by site or by site/project. Pass criteria and notification targets are shared by all.
 - Verified only against local practice environments, not against real platforms on OpenShift.
-- Not yet available: a direct connection to a data catalog (OpenMetadata), a recording screen.
+- Not yet available: a direct connection to a data catalog (OpenMetadata).
+- "Record with a browser" works only in a local start. Build the image first with `podman build -t localhost/yata-recorder recorder` (downloads the Playwright image, several GB).
 
 ## Documentation
 

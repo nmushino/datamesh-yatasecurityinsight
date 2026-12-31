@@ -20,7 +20,7 @@ import java.util.Set;
 /** 合否の判定 (docs/design.md の5章)。通信も DB も使わない。同じ入力なら同じ結果になる。 */
 public final class Judge {
 
-    public static final String POLICY_VERSION = "2026-12-31.6";
+    public static final String POLICY_VERSION = "2026-12-31.7";
 
     public static final int MIN_COVERAGE_PERCENT = 90;
     /** 脆弱性情報とルールの日付を確かめるエンジンと、許す古さ。 */
@@ -72,9 +72,31 @@ public final class Judge {
         List<CheckResult> checks = merge(required, results);
         Map<String, Integer> counts = new LinkedHashMap<>(Map.of());
         for (String severity : List.of("HIGH", "MEDIUM", "LOW")) {
-            counts.put(severity, (int) results.stream()
-                    .flatMap(r -> r.findings().stream().filter(f -> !excluded.contains(key(r.engine(), f))))
-                    .filter(f -> f.severity().equals(severity)).count());
+            counts.put(severity, 0);
+        }
+        // 道具をまたいだ同じ部品の同じ CVE は、1件に数える。重要度は高い方
+        int duplicates = 0;
+        Map<String, Map<String, List<String>>> same = new LinkedHashMap<>();
+        for (EngineResult r : results) {
+            for (Finding f : r.findings()) {
+                if (excluded.contains(key(r.engine(), f))) {
+                    continue;
+                }
+                Object cve = f.evidence().get("cve");
+                Object component = f.evidence().get("component");
+                if (cve == null || component == null) {
+                    counts.merge(f.severity(), 1, Integer::sum);
+                } else {
+                    same.computeIfAbsent(cve + "\n" + component, k -> new LinkedHashMap<>())
+                            .computeIfAbsent(r.engine(), k -> new ArrayList<>()).add(f.severity());
+                }
+            }
+        }
+        for (Map<String, List<String>> engines : same.values()) {
+            int size = engines.values().stream().mapToInt(List::size).max().orElse(0);
+            duplicates += engines.values().stream().mapToInt(List::size).sum() - size;
+            engines.values().stream().flatMap(List::stream).sorted((a, b) -> rankOf(a) - rankOf(b)).limit(size)
+                    .forEach(s -> counts.merge(s, 1, Integer::sum));
         }
 
         List<String> fail = new ArrayList<>();
@@ -133,6 +155,9 @@ public final class Judge {
         if (skipped > 0) {
             reasons.add("承認された除外 " + skipped + " 件は、件数に入れていません");
         }
+        if (duplicates > 0) {
+            reasons.add("別の道具が同じ脆弱性を指摘した " + duplicates + " 件は、まとめて数えています");
+        }
         if (local || results.stream().anyMatch(r -> !"official".equals(r.mode()))) {
             outcome = switch (outcome) {
                 case PASS -> Verdict.Outcome.REFERENCE_OK;
@@ -144,6 +169,10 @@ public final class Judge {
         return new Verdict(outcome, reasons, checks, notApplicable, Collections.unmodifiableMap(counts),
                 minCoverage == MIN_COVERAGE_PERCENT ? POLICY_VERSION
                         : POLICY_VERSION + " (画面 " + minCoverage + "%)");
+    }
+
+    private static int rankOf(String severity) {
+        return List.of("HIGH", "MEDIUM", "LOW").indexOf(severity);
     }
 
     public static String key(String engine, Finding finding) {

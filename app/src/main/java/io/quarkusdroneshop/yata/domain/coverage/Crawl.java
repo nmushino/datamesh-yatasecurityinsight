@@ -34,4 +34,14 @@ public record Crawl(int added, int removed, int percent, boolean notable) {
     public String summary() {
         return "巡回: 増えた画面 " + added + "、なくなった画面 " + removed + "、調べた画面 " + percent + "%";
     }
+
+    /** 巡回で見た要求のうち、API の仕様にないもの。仕様のパスの {…} は、どの1区切りにも合う。 */
+    public static java.util.List<String> undefined(java.util.Collection<String> requests, java.util.Collection<String> defined) {
+        java.util.List<java.util.regex.Pattern> patterns = defined.stream().map(d -> java.util.regex.Pattern.compile(
+                java.util.Arrays.stream(d.split("(?=\\{)|(?<=})"))
+                        .map(p -> p.startsWith("{") ? "[^/]+" : java.util.regex.Pattern.quote(p))
+                        .collect(java.util.stream.Collectors.joining()))).toList();
+        return requests.stream().filter(r -> r.substring(r.indexOf(' ') + 1).startsWith("/api/"))
+                .filter(r -> patterns.stream().noneMatch(p -> p.matcher(r).matches())).distinct().sorted().toList();
+    }
 }

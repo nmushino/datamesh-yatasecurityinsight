@@ -11,7 +11,7 @@ pages['kafka-config'] = async () => {
     ['revoked', '止めた利用者 (なくてもよい)'],
     ['expired', '期限切れの認証情報 (mTLS。なくてもよい)']];
   return [title('Kafka の試験の設定'),
-    h('p', { class: 'muted' }, '秘密の値は入力しません。環境変数の名前と、鍵のファイル名を入れます。作ったファイルと鍵は、管理者がサーバーのフォルダーに置きます。'),
+    h('p', { class: 'muted' }, '秘密の値は入力しません。環境変数の名前と、鍵のファイル名を入れます。作ったファイルは画面からサーバーに保存できます。鍵のファイルは、管理者がサーバーのフォルダーに置きます。'),
     card(null, form([
       choose('認証方式', 'type', [['mtls', 'mTLS'], ['scram', 'SCRAM-SHA-512']]),
       text('接続先 (host:port)', 'bootstrap'),
@@ -29,7 +29,15 @@ pages['kafka-config'] = async () => {
     'ファイルを作る', v => {
       const json = JSON.stringify(Logic.kafkaConfig(v), null, 2);
       out.replaceChildren(h('a', { class: 'button primary', download: 'kafka.json',
-        href: 'data:application/json;charset=utf-8,' + encodeURIComponent(json) }, 'ダウンロード'), h('pre', {}, json));
+        href: 'data:application/json;charset=utf-8,' + encodeURIComponent(json) }, 'ダウンロード'),
+        me.admin && h('div', { class: 'actions' },
+          h('label', {}, 'ファイル名', h('input', { id: 'kafka-file', value: 'kafka.json' })),
+          h('button', { type: 'button', class: 'primary', onclick: act(async () => {
+            const name = document.getElementById('kafka-file').value.trim();
+            await api('/admin/kafka-config/' + encodeURIComponent(name), 'PUT', JSON.parse(json));
+            say(translated('サーバーに保存しました。対象の設定の「Kafka」に、このファイル名を指定します: ') + name);
+          }, false) }, 'サーバーに保存')),
+        h('pre', {}, json));
       translate(out);
     })), out];
 };

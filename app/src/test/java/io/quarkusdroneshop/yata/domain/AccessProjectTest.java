@@ -20,3 +20,14 @@ class AccessProjectTest {
         assertFalse(site.sees("tokyo2"));
     }
 }
+
+class CrawlUndefinedTest {
+
+    @org.junit.jupiter.api.Test
+    void matchesTemplates() {
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("GET /api/x"),
+                io.quarkusdroneshop.yata.domain.coverage.Crawl.undefined(
+                        java.util.List.of("GET /api/orders/3", "GET /api/x", "GET /index.html"),
+                        java.util.List.of("GET /api/orders/{id}")));
+    }
+}

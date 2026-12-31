@@ -491,6 +491,11 @@ const pages = {
     const t = await api('/targets/' + encodeURIComponent(name));
     const me = await api('/me');
     return [await targetHead(t, me),
+    (t.held || []).length > 0 && card('承認待ちの定義と取り込み', h('p', { class: 'warn' }, '承認するまで、診断には使いません。'),
+      h('ul', {}, t.held.map(k => h('li', {}, k.slice(0, k.lastIndexOf(':'))))),
+      me.admin && h('div', { class: 'actions' },
+        button('承認して使う', () => api(`/admin/targets/${t.name}/holds`, 'POST'), 'primary'),
+        button('申請を取り下げる', () => api(`/admin/targets/${t.name}/holds`, 'DELETE'), 'danger'))),
     me.admin && t.environment === '検証' && t.status === 'ACTIVE' && t.config && t.config.kafka && await KafkaExpectation(t.name),
     t.config && card('設定', h('pre', {}, JSON.stringify(t.config, null, 2)),
       h('div', { class: 'actions' },
@@ -543,10 +548,12 @@ const pages = {
     const j = await api(`/jobs/${id}/crawl`);
     const c = j.crawl;
     const list = (label, rows) => card(label, table(['画面'], (rows || []).map(s => [s.replace(/^screen:/, '')]), 'ありません'));
+    const calls = (label, rows) => (rows || []).length > 0 && card(label, table(['要求'], rows.map(r => [r]), 'ありません'));
     return [title('巡回のレポート', h('a', { class: 'button', href: '#target/' + j.target }, '対象へ戻る')),
       card(null, h('p', {}, `${j.target} ${time(j.finished_at)}`), h('p', {}, j.message || ''),
         h('p', { class: 'muted' }, '巡回は画面をたどるだけで、指摘も合否も出しません。')),
-      ...(c ? [list('増えた画面', c.added), list('なくなった画面', c.removed), list('調べた画面の一覧', c.screens),
+      ...(c ? [calls('API の仕様にない呼び出し', c && c.undefined), calls('前は成功して、今回は失敗した操作', c && c.broken),
+      list('増えた画面', c.added), list('なくなった画面', c.removed), list('調べた画面の一覧', c.screens),
         list('調べられなかった画面', c.missed)] : [card(null, h('p', {}, 'この回の画面の一覧は、記録していません。'))])];
   },
 
@@ -604,7 +611,23 @@ const pages = {
     const covered = r.results.map(x => x.coverage).find(Boolean);
     const count = d => r.findings.filter(f => f.diff === d).length;
     const order = { HIGH: 0, MEDIUM: 1, LOW: 2 };
-    const rows = [...r.findings].sort((a, b) => order[a.finding.severity] - order[b.finding.severity]);
+    // 同じ部品の同じ CVE を複数の道具が指摘した行は、重い方の1行にまとめて、道具の名前を並べる
+    const merged = new Map();
+    for (const f of [...r.findings].sort((a, b) => order[a.finding.severity] - order[b.finding.severity])) {
+      const e = f.finding.evidence;
+      const key = e.cve && e.component ? JSON.stringify([e.cve, e.component, f.diff === 'resolved']) : f;
+      const found = merged.get(key);
+      if (!found) merged.set(key, { ...f, engines: [f.engine] });
+      else if (!found.engines.includes(f.engine)) found.engines.push(f.engine);
+      else merged.set(f, { ...f, engines: [f.engine] });
+    }
+    const rows = [...merged.values()];
+    const exploit = rows.some(f => f.finding.evidence.cve) ? await api(`/runs/${r.id}/exploit`) : {};
+    const known = cve => {
+      const x = exploit[cve];
+      return x && [x.kev && h('span', { class: 'pill bad' }, translated('悪用確認')),
+        x.epss != null && h('span', { class: 'muted' }, ` EPSS ${(x.epss * 100).toFixed(1)}%`)];
+    };
     const tone = toneOf(r.outcome);
     const libraries = await libraryCard(r);
     return [title(r.name || r.target + ' の診断レポート',
@@ -633,7 +656,8 @@ const pages = {
         badge(f.finding.severity),
         [link(`#finding/${r.id}/${f.engine}/${f.finding.fingerprint}`, f.finding.summary +
           (!f.finding.evidence.cve && f.finding.evidence.rule ? ': ' + f.finding.evidence.rule : '')),
-          f.finding.evidence.cve && [' ', cveRef(f.finding.evidence.cve)]],
+          f.finding.evidence.cve && [' ', cveRef(f.finding.evidence.cve), ' ', known(f.finding.evidence.cve)],
+          f.engines.length > 1 && h('span', { class: 'muted' }, ` (${f.engines.join(', ')})`)],
         f.finding.location, DIFF[f.diff] + (f.exclusion && f.exclusion.status === 'APPROVED' ? ' (除外)' : ''),
         f.record && f.record.assignee || '-', f.record && f.record.due || '-', fixMark(f.fix)]), '指摘はありません'))),
       reachCard(r.reach || []),
@@ -772,7 +796,7 @@ const pages = {
 
   async rules() {
     const r = await api('/rules');
-    return [title('ルール設定'), card('合格の条件 (版 ' + r.version + ')', h('ul', {}, r.conditions.map(c => h('li', {}, c))),
+    return [title('ルール設定'), await ExploitCard(), card('合格の条件 (版 ' + r.version + ')', h('ul', {}, r.conditions.map(c => h('li', {}, c))),
       me.admin ? form([field('画面の割合の下限 (%)', 'percent', { type: 'number', min: '50', max: '100', value: r.coverageMin })],
         '下限を保存', v => api('/admin/coverage-min', 'PUT', { percent: Number(v.percent) }))
         : h('p', { class: 'muted' }, '画面の割合の下限は、管理者が変えられます。')),
@@ -963,14 +987,18 @@ const RetentionCard = async () => {
   const r = await api('/admin/retention');
   const total = r.items.reduce((n, i) => n + i.count, 0);
   return card('保持期間を過ぎた記録の削除',
-    h('p', { class: 'muted' }, '自動では消しません。対象ごとの最新の1回分と、操作の記録は残します。消した記録は元に戻せません。'),
+    h('p', { class: 'muted' }, '初期値では自動では消しません。対象ごとの最新の1回分と、操作の記録は残します。消した記録は元に戻せません。'),
     table(['記録', '保持期間', '今消える件数'], r.items.map(i => [i.label, i.period, i.count])),
     h('div', { class: 'actions' },
       r.enabled && total > 0 && button('削除を実行する', async () => {
         if (confirm(translated('表示した件数の記録を削除します。元に戻せません。'))) await api('/admin/retention', 'POST');
       }, 'danger'),
       button(r.enabled ? '削除を使わない' : '削除を使えるようにする',
-        () => api('/admin/retention', 'PUT', { enabled: !r.enabled }))));
+        () => api('/admin/retention', 'PUT', { enabled: !r.enabled })),
+      r.enabled && button(r.auto ? '自動の削除をやめる' : '毎日自動で削除する', async () => {
+        if (!r.auto && !confirm(translated('毎日、保持期間を過ぎた記録を自動で削除します。元に戻せません。'))) return;
+        await api('/admin/retention', 'PUT', { enabled: true, auto: !r.auto });
+      })));
 };
 
 // サイトごとに使える秘密の値の名前。値は扱わない
@@ -1050,4 +1078,18 @@ const dependencyCard = async name => {
     h('p', {}, saved.openapi ? 'API の仕様を登録しています' : h('span', { class: 'muted' }, 'API の仕様はありません')),
     upload('API の仕様を登録する', '.json', 'openapi'),
     saved.openapi && h('div', { class: 'actions' }, remove('openapi')));
+};
+
+// 悪用が確認された脆弱性 (KEV) と EPSS のファイルを読み込む。Yata は外から取得しない
+const ExploitCard = async () => {
+  const saved = await api('/exploit');
+  const row = (kind, label, accept) => h('div', {}, h('h3', {}, label),
+    h('p', { class: 'muted' }, saved[kind] ? `読み込み済み: ${saved[kind].n} 件 (${saved[kind].date})` : '未読み込み'),
+    me.admin && h('input', { type: 'file', accept, 'aria-label': label, onchange: act(async e => {
+      const file = e.target.files[0];
+      if (file) await api('/exploit/' + kind, 'PUT', { content: await file.text() });
+    }) }));
+  return card('悪用の情報の照合',
+    h('p', { class: 'muted' }, '配布元からファイルを取得して読み込むと、診断レポートの CVE に「悪用確認」と EPSS を出します。合否には使いません。'),
+    row('kev', 'CISA KEV (known_exploited_vulnerabilities.json)', '.json'), row('epss', 'FIRST EPSS (展開した CSV)', '.csv'));
 };

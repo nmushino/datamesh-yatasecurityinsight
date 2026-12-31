@@ -90,14 +90,20 @@ public class ToolApi {
         verification(name);
         var row = db.first("SELECT value FROM setting WHERE key = ?", "kafkaexpect:" + name);
         List<String> defined = new ArrayList<>();
+        Object definition = null;
         if (row != null) {
             try {
-                Db.JSON.readTree((String) row.get("value")).path("assets").forEach(a -> defined.add(a.path("name").asText()));
+                var saved = Db.JSON.readTree((String) row.get("value"));
+                definition = Db.JSON.convertValue(saved, Map.class);
+                saved.path("assets").forEach(a -> defined.add(a.path("name").asText()));
             } catch (IOException e) {
                 throw new IllegalStateException(e);
             }
         }
-        return Map.of("defined", defined);
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("defined", defined);
+        out.put("definition", definition);
+        return out;
     }
 
     @GET
@@ -112,6 +118,9 @@ public class ToolApi {
         });
         return topics;
     }
+
+    @jakarta.inject.Inject
+    io.quarkusdroneshop.yata.infrastructure.data.Holds holds;
 
     /** 読んでよい人の定義 (YAML)。次の診断から、ACL と突き合わせる。 */
     @PUT
@@ -131,8 +140,7 @@ public class ToolApi {
         } catch (IllegalArgumentException e) {
             throw new BadRequestException(e.getMessage());
         }
-        db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                "kafkaexpect:" + name, Db.JSON.valueToTree(definition).toString());
+        holds.save(name, "kafkaexpect:" + name, Db.JSON.valueToTree(definition).toString());
         db.audit(caller.name(), "Kafka の定義の取り込み", name, definition.assets().size() + " トピック");
     }
 
@@ -141,6 +149,7 @@ public class ToolApi {
     public void removeExpectation(@PathParam("name") String name) {
         caller.admin();
         verification(name);
+        holds.checkRemovable(name);
         db.update("DELETE FROM setting WHERE key = ?", "kafkaexpect:" + name);
         // 残すと「未確認」のままになる。過去の診断のレポートは残る
         db.update("DELETE FROM fix_notice WHERE target = ? AND engine = 'kafka-matrix'", name);

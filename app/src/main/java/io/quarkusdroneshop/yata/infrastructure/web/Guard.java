@@ -36,7 +36,8 @@ public class Guard {
     @ServerExceptionMapper
     public Response web(WebApplicationException e) {
         int status = e.getResponse().getStatus();
-        return error(status, status == 403 ? "権限がありません" : status == 404 ? "見つかりません" : e.getMessage());
+        return error(status, "REAUTH".equals(e.getMessage()) ? "ログインしてから時間がたちました。ログアウトして、ログインし直してから操作してください"
+                : status == 403 ? "権限がありません" : status == 404 ? "見つかりません" : e.getMessage());
     }
 
     private static Response error(int status, String message) {

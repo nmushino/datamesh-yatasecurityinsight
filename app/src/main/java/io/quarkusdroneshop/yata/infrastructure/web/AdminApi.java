@@ -105,7 +105,7 @@ public class AdminApi {
     @DELETE
     @Path("/targets/{name}")
     public void delete(@PathParam("name") String name) {
-        caller.admin();
+        caller.freshAdmin();
         if (db.first("SELECT 1 AS x FROM job WHERE target = ? AND status IN ('QUEUED', 'RUNNING') LIMIT 1", name) != null) {
             throw new BadRequestException("この対象は、実行を待っているか実行中です");
         }
@@ -124,6 +124,7 @@ public class AdminApi {
         db.update("DELETE FROM setting WHERE key = ?", "kafkaexpect:" + name);
         db.update("DELETE FROM setting WHERE key IN (?, ?, ?, ?)", "approvalrequired:" + name,
                 "configpending:" + name, "confighistory:" + name, "crawl:" + name);
+        holds.discard(name);
         db.update("DELETE FROM setting WHERE key IN (?, ?)", "permdraft:" + name, "label:" + name);
         db.update("DELETE FROM target WHERE name = ?", name);
         db.audit(caller.name(), "対象の削除", name, null);
@@ -163,6 +164,7 @@ public class AdminApi {
                 "configpending:", "confighistory:", "crawl:", "deps:", "vex:", "openapi:", "label:"}) {
             db.update("UPDATE setting SET key = ? WHERE key = ?", prefix + to, prefix + name);
         }
+        holds.discard(name);
         db.audit(caller.name(), "対象の名前の変更", to, "変更前: " + name);
     }
 
@@ -182,12 +184,13 @@ public class AdminApi {
     @PUT
     @Path("/targets/{name}/approval")
     public void approval(@PathParam("name") String name, Approval body) {
-        caller.admin();
+        caller.freshAdmin();
         caller.target(name);
         if (body.required()) {
             save("approvalrequired:" + name, "true");
         } else {
             db.update("DELETE FROM setting WHERE key IN (?, ?)", "approvalrequired:" + name, "configpending:" + name);
+            holds.discard(name);
         }
         db.audit(caller.name(), body.required() ? "設定の承認を必須にする" : "設定の承認をやめる", name, null);
     }
@@ -333,14 +336,38 @@ public class AdminApi {
     io.quarkusdroneshop.yata.infrastructure.data.SiteSecrets secrets;
 
 
-    public record RetentionSetting(boolean enabled) {}
+    @jakarta.inject.Inject
+    io.quarkusdroneshop.yata.infrastructure.data.Holds holds;
+
+    /** 承認待ちの定義と取り込みを使う。 */
+    @POST
+    @Path("/targets/{name}/holds")
+    public void approveHolds(@PathParam("name") String name) {
+        caller.admin();
+        caller.target(name);
+        List<String> keys = holds.waiting(name);
+        holds.approve(name);
+        db.audit(caller.name(), "定義と取り込みの承認", name, String.join(", ", keys));
+    }
+
+    @DELETE
+    @Path("/targets/{name}/holds")
+    public void rejectHolds(@PathParam("name") String name) {
+        caller.admin();
+        caller.target(name);
+        holds.discard(name);
+        db.audit(caller.name(), "定義と取り込みの取り下げ", name, null);
+    }
+
+    public record RetentionSetting(boolean enabled, boolean auto) {}
 
     /** 保持期間を過ぎて、いま消える件数。 */
     @GET
     @Path("/retention")
     public Map<String, Object> retention() {
         caller.admin();
-        return Map.of("enabled", setting("retention") != null, "items", retention.preview());
+        return Map.of("enabled", setting("retention") != null, "auto", setting("retention.auto") != null,
+                "items", retention.preview());
     }
 
     @PUT
@@ -352,14 +379,21 @@ public class AdminApi {
         } else {
             db.update("DELETE FROM setting WHERE key = 'retention'");
         }
+        // 自動の削除は、手動の削除を使う設定にした上で選ぶ。元に戻せないので、ログインし直しを求める
+        if (body.enabled() && body.auto()) {
+            caller.freshAdmin();
+            save("retention.auto", "true");
+        } else {
+            db.update("DELETE FROM setting WHERE key = 'retention.auto'");
+        }
         db.audit(caller.name(), body.enabled() ? "保持期間の削除を使う" : "保持期間の削除を使わない", null, null);
     }
 
-    /** 自動では呼ばない。管理者が押した時だけ消す。 */
+    /** 手動の削除。自動の削除は、管理者が有効にした場合に JobRunner が1日1回行う。 */
     @POST
     @Path("/retention")
     public void purge() {
-        caller.admin();
+        caller.freshAdmin();
         if (setting("retention") == null) {
             throw new BadRequestException("保持期間の削除は、オフになっています");
         }
@@ -429,14 +463,15 @@ public class AdminApi {
         if (kind.equals("sarif")) {
             // 合否に入れないものは参考。入れ方を変えたら、もう一方は残さない
             stored = Boolean.TRUE.equals(body.count()) ? "sarif" : "sarifref";
+            if (!holds.required(name)) {
             db.update("DELETE FROM setting WHERE key = ?", "import:" + (stored.equals("sarif") ? "sarifref:" : "sarif:") + name);
             if (stored.equals("sarifref")) {
                 db.update("DELETE FROM fix_notice WHERE target = ? AND engine = 'sarif'", name);
                 db.update("DELETE FROM finding WHERE target = ? AND engine = 'sarif'", name);
             }
+            }
         }
-        db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                "import:" + stored + ":" + name, Db.tree(Db.JSON.valueToTree(result)).toString());
+        holds.save(name, "import:" + stored + ":" + name, Db.tree(Db.JSON.valueToTree(result)).toString());
         db.audit(caller.name(), "検査の結果の取り込み", name, kind);
     }
 
@@ -445,6 +480,7 @@ public class AdminApi {
     public void removeImport(@PathParam("name") String name, @PathParam("kind") String kind) {
         caller.admin();
         caller.target(name);
+        holds.checkRemovable(name);
         db.update("DELETE FROM setting WHERE key IN (?, ?)", "import:" + kind + ":" + name, "import:" + kind + "ref:" + name);
         // 残すと「未確認」のままになり、判定できなくなる。過去の診断のレポートは残る
         db.update("DELETE FROM fix_notice WHERE target = ? AND engine = ?", name, kind);
@@ -660,7 +696,7 @@ public class AdminApi {
     @POST
     @Path("/sites")
     public void addSite(Site s) {
-        caller.admin();
+        caller.freshAdmin();
         if (s.username() == null || s.username().isBlank() || s.site() == null || s.site().isBlank()) {
             throw new BadRequestException("利用者名とサイトが必要です");
         }
@@ -672,7 +708,7 @@ public class AdminApi {
     @DELETE
     @Path("/sites/{username}/{site}")
     public void removeSite(@PathParam("username") String username, @PathParam("site") String site) {
-        caller.admin();
+        caller.freshAdmin();
         db.update("DELETE FROM user_site WHERE username = ? AND site = ?", username, site);
         db.audit(caller.name(), "担当サイトの削除", null, username + " " + site);
     }
@@ -698,7 +734,7 @@ public class AdminApi {
     @PUT
     @Path("/site-secrets")
     public void siteSecrets(SiteNames body) {
-        caller.admin();
+        caller.freshAdmin();
         if (body == null || body.site() == null || body.site().isBlank() || body.site().length() > 100
                 || body.names() == null || body.names().size() > 100
                 || !body.names().stream().allMatch(n -> n.matches("YATA_SECRET_[A-Z0-9_]{1,80}"))) {
@@ -739,7 +775,7 @@ public class AdminApi {
         if (files.size() > 10) {
             throw new BadRequestException("ファイルは10個までです");
         }
-        save("deps:" + name, Db.tree(files).toString());
+        holds.save(name, "deps:" + name, Db.tree(files).toString());
         db.audit(caller.name(), "依存関係のファイルの登録", name, body.name());
     }
 
@@ -757,6 +793,7 @@ public class AdminApi {
     public void clearDependencies(@PathParam("name") String name) {
         caller.admin();
         caller.target(name);
+        holds.checkRemovable(name);
         db.update("DELETE FROM setting WHERE key = ?", "deps:" + name);
         db.audit(caller.name(), "依存関係のファイルの削除", name, null);
     }
@@ -779,7 +816,7 @@ public class AdminApi {
         if (document == null || !document.path("paths").isObject()) {
             throw new BadRequestException("OpenAPI (JSON、2MB まで) を指定します");
         }
-        save("openapi:" + name, document.toString());
+        holds.save(name, "openapi:" + name, document.toString());
         db.audit(caller.name(), "API の仕様の登録", name, body.name());
     }
 
@@ -788,6 +825,7 @@ public class AdminApi {
     public void removeOpenapi(@PathParam("name") String name) {
         caller.admin();
         caller.target(name);
+        holds.checkRemovable(name);
         db.update("DELETE FROM setting WHERE key = ?", "openapi:" + name);
         db.audit(caller.name(), "API の仕様の削除", name, null);
     }
@@ -809,7 +847,7 @@ public class AdminApi {
                 || document.path("bomFormat").asText().equals("CycloneDX") || document.has("document"))) {
             throw new BadRequestException("OpenVEX、CycloneDX、CSAF の VEX (JSON、2MB まで) を指定します");
         }
-        save("vex:" + name, document.toString());
+        holds.save(name, "vex:" + name, document.toString());
         db.audit(caller.name(), "VEX の登録", name, body.name());
     }
 
@@ -818,6 +856,7 @@ public class AdminApi {
     public void removeVex(@PathParam("name") String name) {
         caller.admin();
         caller.target(name);
+        holds.checkRemovable(name);
         db.update("DELETE FROM setting WHERE key = ?", "vex:" + name);
         db.audit(caller.name(), "VEX の削除", name, null);
     }

@@ -51,7 +51,7 @@ public class LoginSwitch implements HttpSecurityPolicy {
         this.db = db;
     }
 
-    boolean available() {
+    public boolean available() {
         return mode.equals("local") && LOOPBACK.contains(host) && !behindProxy;
     }
 

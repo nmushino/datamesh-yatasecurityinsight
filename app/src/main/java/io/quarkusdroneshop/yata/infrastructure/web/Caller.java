@@ -42,6 +42,26 @@ public class Caller {
         return login.off(request) ? LoginSwitch.USER : identity.getPrincipal().getName();
     }
 
+    /**
+     * 消す、権限を変える、などの操作は、ログインしてから時間がたっていれば、ログインし直してもらう。
+     * ログインを外した手元の開発では確かめない。
+     */
+    Access freshAdmin() {
+        Access access = admin();
+        if (reauthMinutes > 0 && !login.off(request)) {
+            Object at = identity.getPrincipal() instanceof org.eclipse.microprofile.jwt.JsonWebToken token
+                    ? token.getClaim("auth_time") : null;
+            if (!(at instanceof Number || at instanceof jakarta.json.JsonNumber)
+                    || java.time.Instant.now().getEpochSecond() - Long.parseLong(at.toString()) > reauthMinutes * 60L) {
+                throw new ForbiddenException("REAUTH");
+            }
+        }
+        return access;
+    }
+
+    @org.eclipse.microprofile.config.inject.ConfigProperty(name = "yata.reauth-minutes")
+    int reauthMinutes;
+
     Access admin() {
         Access access = access();
         require(access.admin());

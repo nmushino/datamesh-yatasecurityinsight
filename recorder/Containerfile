@@ -1,0 +1,16 @@
+# 記録用のブラウザ。手で操作して、通ったパスを集める。
+#   podman build -t localhost/yata-recorder recorder
+# 同じ部品が入ったイメージ (Gangi の記録用) が手元にあれば、何も取得せずに作れる:
+#   podman build --pull=never --build-arg BASE=localhost/gangi-recorder:latest -t localhost/yata-recorder recorder
+ARG BASE=mcr.microsoft.com/playwright:v1.66.1-noble
+FROM ${BASE}
+USER 0
+RUN command -v x11vnc >/dev/null && command -v websockify >/dev/null || \
+    (apt-get update && apt-get install -y --no-install-recommends x11vnc xvfb novnc websockify fonts-noto-cjk && rm -rf /var/lib/apt/lists/*)
+WORKDIR /app
+RUN test -d node_modules/playwright || npm install --omit=dev playwright@1.66.1
+COPY record.js ./
+RUN mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
+ENV HOME=/tmp
+USER 1001
+CMD ["node", "record.js"]

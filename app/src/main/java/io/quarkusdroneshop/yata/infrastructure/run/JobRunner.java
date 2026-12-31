@@ -53,6 +53,9 @@ public class JobRunner {
     private volatile Thread worker;
     private volatile boolean running;
 
+    private static final java.util.regex.Pattern REQUEST = java.util.regex.Pattern
+            .compile("(?m)^\\S+ (GET|POST|PUT|DELETE|PATCH) (/\\S*) → (\\d{3})$");
+
     @jakarta.inject.Inject
     FixNotices fixes;
 
@@ -80,11 +83,15 @@ public class JobRunner {
         worker.start();
     }
 
+    @jakarta.inject.Inject
+    io.quarkusdroneshop.yata.infrastructure.data.Retention retention;
+
     private void loop() {
         while (true) {
             try {
                 if (!db.stopped()) {
                     schedules(LocalDateTime.now());
+                    purge(java.time.LocalDate.now());
                     Map<String, Object> job = db.first("UPDATE job SET status = 'RUNNING', started_at = now() "
                             + "WHERE id = (SELECT id FROM job WHERE status = 'QUEUED' ORDER BY id LIMIT 1) "
                             + "RETURNING id, target, requested_by, scope");
@@ -332,10 +339,38 @@ public class JobRunner {
                 }
             }
         }
+        // 要求の記録から、API の仕様にない呼び出しと、前は成功して今回は失敗した操作を拾う
+        Set<String> succeeded = new java.util.TreeSet<>();
+        Set<String> failed = new java.util.TreeSet<>();
+        Set<String> requested = new java.util.TreeSet<>();
+        String log = (String) db.first("SELECT log FROM job WHERE id = ?", id).get("log");
+        REQUEST.matcher(log == null ? "" : log).results().forEach(m -> {
+            String request = m.group(1) + " " + m.group(2);
+            requested.add(request);
+            (Integer.parseInt(m.group(3)) < 400 ? succeeded : failed).add(request);
+        });
+        List<String> broken = new ArrayList<>();
+        if (saved != null) {
+            for (JsonNode s : Db.JSON.readTree((String) saved.get("value")).path("succeeded")) {
+                if (failed.contains(s.asText()) && !succeeded.contains(s.asText())) {
+                    broken.add(s.asText());
+                }
+            }
+        }
+        List<String> undefined = List.of();
+        Map<String, Object> spec = db.first("SELECT value FROM setting WHERE key = ?", "openapi:" + target);
+        if (spec != null) {
+            List<String> defined = new ArrayList<>();
+            Db.JSON.readTree((String) spec.get("value")).path("paths").properties().forEach(path ->
+                    path.getValue().fieldNames().forEachRemaining(method ->
+                            defined.add(method.toUpperCase(java.util.Locale.ROOT) + " " + path.getKey())));
+            undefined = Crawl.undefined(requested, defined);
+        }
         Crawl crawl = Crawl.compare(before, beforePercent, result.scope(), result.coverage().examined(),
                 result.coverage().total());
         ObjectNode next = Db.JSON.createObjectNode().put("percent", crawl.percent());
         result.scope().forEach(next.putArray("screens")::add);
+        succeeded.forEach(next.putArray("succeeded")::add);
         db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 "crawl:" + target, next.toString());
         ObjectNode detail = Db.JSON.createObjectNode().put("percent", crawl.percent())
@@ -345,10 +380,14 @@ public class JobRunner {
         Crawl.only(before == null ? List.of() : before, before == null ? null : result.scope())
                 .forEach(detail.putArray("removed")::add);
         result.coverage().missed().forEach(detail.putArray("missed")::add);
+        broken.forEach(detail.putArray("broken")::add);
+        undefined.forEach(detail.putArray("undefined")::add);
         db.update("UPDATE job SET crawl = ?::jsonb WHERE id = ?", detail.toString(), id);
-        finish(id, "DONE", crawl.summary(), null);
-        if (crawl.notable()) {
-            notify(target, target + ": " + crawl.summary(), null);
+        String summary = crawl.summary() + (undefined.isEmpty() ? "" : "、仕様にない API " + undefined.size())
+                + (broken.isEmpty() ? "" : "、失敗するようになった操作 " + broken.size());
+        finish(id, "DONE", summary, null);
+        if (crawl.notable() || !undefined.isEmpty() || !broken.isEmpty()) {
+            notify(target, target + ": " + summary, null);
         }
     }
 
@@ -366,6 +405,18 @@ public class JobRunner {
         if (thread != null && running) {
             thread.interrupt();
         }
+    }
+
+    /** 自動の削除を有効にした場合だけ、1日1回消す。 */
+    private void purge(java.time.LocalDate today) {
+        if (db.first("SELECT 1 AS x FROM setting a, setting b WHERE a.key = 'retention' AND b.key = 'retention.auto'") == null
+                || db.first("SELECT 1 AS x FROM setting WHERE key = 'retention.last' AND value = ?",
+                        today.toString()) != null) {
+            return;
+        }
+        db.update("INSERT INTO setting (key, value) VALUES ('retention.last', ?) "
+                + "ON CONFLICT (key) DO UPDATE SET value = excluded.value", today.toString());
+        db.audit("system", "保持期間を過ぎた記録の自動の削除", null, retention.run());
     }
 
     private void schedules(LocalDateTime now) {

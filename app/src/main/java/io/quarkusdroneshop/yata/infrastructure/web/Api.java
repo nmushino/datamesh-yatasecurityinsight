@@ -151,6 +151,8 @@ public class Api {
         }
         Map<String, Object> label = db.first("SELECT value FROM setting WHERE key = ?", "label:" + name);
         row.put("label", label == null ? null : label.get("value"));
+        row.put("held", db.query("SELECT substring(key from position('|' in key) + 1) AS key FROM setting "
+                + "WHERE starts_with(key, ?) ORDER BY key", "hold:" + name + "|").stream().map(r -> r.get("key")).toList());
         row.put("runs", db.query("SELECT id, name, target, evaluated_at, outcome, verdict->'severityCounts' AS counts FROM run "
                 + "WHERE target = ? ORDER BY id DESC LIMIT 30", name));
         return row;

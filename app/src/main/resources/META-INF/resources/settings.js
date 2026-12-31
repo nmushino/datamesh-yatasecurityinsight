@@ -92,11 +92,17 @@ const Editor = (() => {
       used = true;
       draw();
     };
-    return { toggle, add, node: root, value: () => used ? config : null };
+    const addTools = found => {
+      const tools = config.tools || (config.tools = []);
+      found.filter(n => !tools.some(t => t.name === n)).forEach(name => tools.push({ name, allow: [] }));
+      used = true;
+      draw();
+    };
+    return { toggle, add, addTools, node: root, value: () => used ? config : null };
   }
 
   // 画面、イメージ、Kafka の設定。入力欄にない項目 (画面キャプチャ、調べる時間など) は残す
-  function basic(config) {
+  function basic(config, target) {
     const web = config.web || {}, login = web.login || {}, image = config.image || {}, kafka = config.kafka || {};
     const boxes = {};
     const text = (key, label, value, attrs = {}) => h('label', {}, label,
@@ -116,6 +122,7 @@ const Editor = (() => {
         text('passwordEnv', 'パスワードの環境変数', login.passwordEnv, secret),
         hint(text('totpEnv', 'ワンタイムパスワードの環境変数', login.totpEnv, secret), '使う場合だけ')),
       part('調べる範囲',
+        target && h('div', { class: 'wide' }, recordBox(target, boxes)),
         h('div', { class: 'wide' }, harInput(boxes)),
         hint(area('screens', '登録する画面', (web.screens || []).join('\n')), '1行に1つ'),
         hint(area('excludes', '調べないパス', (web.excludes || []).map(e => `${e.pattern} ${e.reason}`).join('\n')),
@@ -190,7 +197,7 @@ pages.settings = async function (name) {
   if (!me.admin || !t.config) return [title('権限がありません', back)];
   const approval = await ConfigApproval(t.name);
   const out = [title('設定の編集: ' + t.name, approval.toggle, back), approval.card];
-  const basic = Editor.basic(t.config);
+  const basic = Editor.basic(t.config, t.environment === '検証' && t.name);
   const saveBasic = () => h('div', { class: 'actions' }, button('保存', async () => {
     const saved = await api(`/admin/targets/${t.name}/config`, 'PUT', basic.value());
     if (saved && saved.pending) say(translated('変更を申請しました。承認するまで使いません'));
@@ -206,6 +213,13 @@ pages.settings = async function (name) {
       location.hash = '#target/' + t.name;
     }, 'primary'));
     panels['環境設定'] = [...Editor.layout(parts),
+      t.config.mcp && h('div', { class: 'actions' }, h('button', { type: 'button', onclick: act(async () => {
+        const runs = (await api('/targets/' + encodeURIComponent(t.name))).runs;
+        const run = runs.length && await api('/runs/' + runs[0].id);
+        const found = ((run && run.results.find(x => x.engine === 'mcp-probe')) || { subjects: [] }).subjects.map(s => s.split(' ')[0]);
+        if (!found.length) throw new Error('直近の診断に、MCP のツールの一覧がありません。先に診断してください');
+        parts.find(p => p[0] === 'mcp')[1].addTools(found);
+      }, false) }, 'MCP のツールを直近の診断から読み込む')),
       t.config.iceberg && h('div', { class: 'actions' }, h('button', { type: 'button', onclick: act(async () => {
         const found = await api(`/targets/${t.name}/iceberg-tables`);
         parts.find(p => p[0] === 'iceberg')[1].add(found);
@@ -284,7 +298,8 @@ const KafkaExpectation = async name => {
         const topics = await api(`/targets/${name}/kafka-topics`);
         list.textContent = translated('クラスタのトピック: ') + topics.join('、');
       }, false) }, 'クラスタのトピックを読み込む'),
-      saved.defined.length > 0 && button('定義を取り消す', async () => { await api(`/targets/${name}/kafka-expectation`, 'DELETE'); }, 'danger')));
+      saved.defined.length > 0 && button('定義を取り消す', async () => { await api(`/targets/${name}/kafka-expectation`, 'DELETE'); }, 'danger')),
+    kafkaSheet(name, saved.definition));
 };
 
 // 設定の変更の承認。必須にした対象は、保存が申請になる
@@ -305,3 +320,80 @@ const ConfigApproval = async name => {
       button('承認して使う', () => api(`/admin/targets/${name}/changes`, 'POST'), 'primary'),
       button('申請を取り下げる', () => api(`/admin/targets/${name}/changes`, 'DELETE'), 'danger'))) };
 };
+
+// トピックと利用者の表。チェックした内容を、YAML の取り込みと同じ定義にして保存する
+function kafkaSheet(name, definition) {
+  const principals = (definition && definition.principals) || {};
+  const resolve = list => (list || []).map(p => principals[p] || p);
+  const assets = ((definition && definition.assets) || []).map(a => ({ name: a.name, undecided: a.readers == null,
+    read: new Set(resolve(a.readers)), write: new Set(resolve(a.writers)) }));
+  const users = new Set(assets.flatMap(a => [...a.read, ...a.write]));
+  const root = h('div');
+  const draw = () => {
+    const names = [...users];
+    const tick = (asset, set, user, label) => h('label', { class: 'pick' }, h('input', { type: 'checkbox', checked: set.has(user),
+      onchange: e => { if (e.target.checked) set.add(user); else set.delete(user); asset.undecided = false; draw(); } }), translated(label));
+    const add = h('input', { placeholder: 'User:CN=app', 'aria-label': translated('利用者') });
+    root.replaceChildren(h('h3', {}, translated('表で指定する')),
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', onclick: act(async () => {
+          (await api(`/targets/${name}/kafka-topics`)).filter(t => !assets.some(a => a.name === t))
+            .forEach(t => assets.push({ name: t, undecided: true, read: new Set(), write: new Set() }));
+          draw();
+        }, false) }, translated('クラスタのトピックを行に足す')),
+        add, h('button', { type: 'button', onclick: () => { if (add.value.trim().startsWith('User:')) { users.add(add.value.trim()); draw(); } else say(translated('利用者は User: で始めます')); } }, translated('利用者を列に足す'))),
+      h('div', { class: 'matrix' }, table(['トピック', ...names, '未定'], assets.map(a => [a.name,
+        ...names.map(u => h('span', {}, tick(a, a.read, u, '読む'), tick(a, a.write, u, '書く'))),
+        h('input', { type: 'checkbox', checked: a.undecided, 'aria-label': `${a.name} ${translated('未定')}`,
+          onchange: e => { a.undecided = e.target.checked; draw(); } })]), 'トピックがありません')),
+      h('div', { class: 'actions' }, button('表の内容を保存', async () => {
+        const content = JSON.stringify({ principals: {}, assets: assets.map(a => a.undecided ? { name: a.name }
+          : { name: a.name, readers: [...a.read], writers: [...a.write] }) });
+        await api(`/targets/${name}/kafka-expectation`, 'PUT', { content });
+      }, 'primary')));
+    translate(root);
+  };
+  draw();
+  return root;
+}
+
+// ブラウザを開いて操作し、通った画面を「登録する画面」に足す。残るのはメソッドとパスだけ
+function recordBox(name, boxes) {
+  const root = h('div', { class: 'record' });
+  const path = `/admin/targets/${encodeURIComponent(name)}/record`;
+  const idle = () => show(h('button', { type: 'button', onclick: act(async () => {
+    const started = await api(path, 'PUT', { url: boxes.baseUrl.value.trim(), loginUrl: boxes.pageUrl.value.trim() });
+    recording(started.url);
+  }, false) }, translated('ブラウザで記録する')),
+    h('span', { class: 'muted' }, translated('「画面の URL」を入れてから押します。入力した値は保存しません。')));
+  const recording = url => show(
+    h('a', { class: 'button primary', href: url, target: '_blank', rel: 'noopener' }, translated('記録用のブラウザを開く')),
+    h('button', { type: 'button', onclick: act(async () => choose(await api(path, 'POST')), false) }, translated('記録を終える')),
+    h('button', { type: 'button', class: 'danger', onclick: act(async () => { await api(path, 'DELETE'); idle(); }, false) },
+      translated('取り消す')),
+    h('span', { class: 'muted' }, translated('開いたブラウザで画面を順に操作してから、「記録を終える」を押します (15分まで)。')));
+  const choose = found => {
+    // 画面は、GET で開いて表示できたもの。ログアウトと削除らしいパスは、初めから除外にする
+    const paths = [...new Set(found.filter(r => r.document && r.method === 'GET' && r.status < 400).map(r => r.path))].sort();
+    const picks = paths.map(p => ({ path: p, use: /log-?out|sign-?out|delete|remove/i.test(p) ? 'exclude' : 'screen' }));
+    if (!picks.length) {
+      say(translated('画面が記録されていません'));
+      idle();
+      return;
+    }
+    show(table(['パス', '扱い'], picks.map(p => [p.path, h('select', { 'aria-label': p.path, onchange: e => { p.use = e.target.value; } },
+      [['screen', '登録する'], ['exclude', '調べない'], ['', '使わない']]
+        .map(([value, label]) => h('option', { value, selected: value === p.use }, translated(label))))])),
+      h('button', { type: 'button', class: 'primary', onclick: () => {
+        const add = (field, list) => { field.value = [...new Set([...field.value.split('\n').filter(Boolean), ...list])].join('\n'); };
+        add(boxes.screens, picks.filter(p => p.use === 'screen').map(p => p.path));
+        add(boxes.excludes, picks.filter(p => p.use === 'exclude')
+          .map(p => `^${p.path.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}$ 操作の記録から除外`));
+        say(translated('欄に入れました。確かめてから「保存」を押します'));
+        idle();
+      } }, translated('欄に入れる')));
+  };
+  const show = (...children) => { root.replaceChildren(...children); translate(root); };
+  idle();
+  return root;
+}
