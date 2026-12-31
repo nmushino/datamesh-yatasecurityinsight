@@ -32,7 +32,11 @@ spec:
           env:
             - { name: YATA_PUBLIC_URL, value: {{ required "publicUrl" .Values.publicUrl | quote }} }
             - { name: YATA_BEHIND_PROXY, value: "true" }
+            {{- if .Values.postgres.enabled }}
+            - { name: YATA_DB_URL, value: {{ printf "jdbc:postgresql://%s-postgres:5432/yata" .Release.Name | quote }} }
+            {{- else }}
             - { name: YATA_DB_URL, value: {{ required "database.url" .Values.database.url | quote }} }
+            {{- end }}
             - { name: YATA_DB_USER, value: {{ .Values.database.user | quote }} }
             - { name: YATA_OIDC_ISSUER, value: {{ required "oidc.issuer" .Values.oidc.issuer | quote }} }
             - { name: YATA_OIDC_CLIENT_ID, value: {{ .Values.oidc.clientId | quote }} }

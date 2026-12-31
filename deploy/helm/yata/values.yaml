@@ -1,10 +1,19 @@
 image:
-  repository: ""        # deploy/container/Containerfile で作ったイメージ (必須)
+  repository: quay.io/nmushino/yata   # deploy/container/Containerfile で作ったイメージ
   tag: ""               # 必須
 publicUrl: ""           # 利用者が開く URL (必須)
 database:
-  url: ""               # jdbc:postgresql://host:5432/yata (必須)。Postgres はこのチャートでは作らない
+  url: ""               # jdbc:postgresql://host:5432/yata。postgres.enabled が true なら指定しない
   user: yata
+# 同じ namespace に Postgres を1つ作る (検証用。冗長化とバックアップはない)。パスワードは existingSecret の YATA_DB_PASSWORD
+postgres:
+  enabled: false
+  image: registry.redhat.io/rhel9/postgresql-16:latest
+  size: 5Gi
+  storageClass: ""      # 空ならクラスタの既定
+# OpenShift の Route (TLS はルーターで終わる)。ホスト名は publicUrl から取る
+route:
+  enabled: true
 oidc:
   issuer: ""            # Keycloak の realm の URL (必須)
   clientId: yata

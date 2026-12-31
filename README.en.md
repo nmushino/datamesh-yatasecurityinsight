@@ -190,7 +190,7 @@ The first screen is the Dashboard.
 
 - By default screen scans only follow links and send no attack requests. For verification-environment targets an administrator can enable "Active scan", which sends SQL injection, XSS and similar requests with ZAP's standard rules. Data can be damaged, so use test data you can restore. Yata has no attack code of its own.
 - For OpenMetadata, export the table list as JSON and load it on the permission sheet. Yata does not connect to it, and this has not been tried with a real OpenMetadata.
-- `deploy/helm/yata` and `deploy/container/Containerfile` run only Yata itself. Without Trivy and a container runtime, image component scans and screen scans do not work. Not deployed to a cluster.
+- `deploy/helm/yata` and `deploy/container/Containerfile` run only Yata itself (the chart can also create a test Postgres and a Route; prepare Keycloak and the Secret first). Without Trivy and a container runtime, image component scans and screen scans do not work. Not deployed to a cluster.
 - Web screen scans only follow links. No active scanning that sends attack requests.
 - Kafka tests must not be run against production clusters.
 - Authentication of Connect, Bridge and MirrorMaker, NetworkPolicy, encryption at rest and audit logs are not checked.

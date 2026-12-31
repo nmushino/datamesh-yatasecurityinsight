@@ -1,0 +1,12 @@
+{{- if .Values.route.enabled }}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ .Release.Name }}
+  labels: { app.kubernetes.io/name: yata, app.kubernetes.io/instance: {{ .Release.Name }} }
+spec:
+  host: {{ (urlParse (required "publicUrl" .Values.publicUrl)).host | quote }}
+  to: { kind: Service, name: {{ .Release.Name }} }
+  port: { targetPort: 8400 }
+  tls: { termination: edge, insecureEdgeTerminationPolicy: Redirect }
+{{- end }}

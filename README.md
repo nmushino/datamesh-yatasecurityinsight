@@ -190,7 +190,7 @@ deploy/dummy.sh up image
 
 - 画面の診断は、初期設定ではリンクをたどるだけで、攻撃の要求を送りません。検証環境の対象だけ、管理者が「能動的な検査」を有効にできます。ZAP の標準の検査で SQL インジェクションや XSS などの要求を送るので、データが壊れることがあります。戻せるテスト用のデータを使ってください。独自の攻撃コードは持ちません。
 - OpenMetadata は、表の一覧の JSON を取り出して「権限の表」の画面で読み込みます。直接の接続はしません。実物の OpenMetadata では未確認です。
-- `deploy/helm/yata` と `deploy/container/Containerfile` は、本体だけを動かします。Trivy とコンテナの実行環境がないので、イメージの部品の検査と画面の診断は動きません。クラスタには配備して確かめていません。
+- `deploy/helm/yata` と `deploy/container/Containerfile` は、本体だけを動かします (検証用の Postgres と Route は、チャートで作れます。Keycloak と Secret は先に用意します)。Trivy とコンテナの実行環境がないので、イメージの部品の検査と画面の診断は動きません。クラスタには配備して確かめていません。
 - Kafka の試験は、本番のクラスタには使いません。
 - Connect、Bridge、MirrorMaker の認証、NetworkPolicy、保存データの暗号化、監査ログは調べません。
 - 画面の設定で作れる Kafka の認証方式は、mTLS と SCRAM です。OAuth は手で足します。
