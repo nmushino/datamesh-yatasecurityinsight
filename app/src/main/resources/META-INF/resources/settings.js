@@ -108,6 +108,7 @@ const Editor = (() => {
       text('usernameEnv', '利用者名の環境変数', login.usernameEnv, { placeholder: 'YATA_SECRET_…' }),
       text('passwordEnv', 'パスワードの環境変数', login.passwordEnv, { placeholder: 'YATA_SECRET_…' }),
       text('loggedInText', 'ログイン後にだけ出る文字', login.loggedInText),
+      text('totpEnv', 'ワンタイムパスワードの環境変数 (使う場合)', login.totpEnv, { placeholder: 'YATA_SECRET_…' }),
       area('screens', '登録する画面 (1行に1つ)', (web.screens || []).join('\n')),
       area('excludes', '調べないパス (1行に「正規表現 理由」)',
         (web.excludes || []).map(e => `${e.pattern} ${e.reason}`).join('\n')),
@@ -122,7 +123,7 @@ const Editor = (() => {
         out.web = { startPath: '/', maxMinutes: 5, ...web, baseUrl: v.baseUrl, screens: lines(v.screens),
           excludes: lines(v.excludes).map(l => ({ pattern: l.split(/\s+/)[0], reason: l.split(/\s+/).slice(1).join(' ') })) };
         if (v.pageUrl) out.web.login = { checkPath: '/', ...login, pageUrl: v.pageUrl, usernameEnv: v.usernameEnv,
-          passwordEnv: v.passwordEnv, loggedInText: v.loggedInText };
+          passwordEnv: v.passwordEnv, loggedInText: v.loggedInText, totpEnv: v.totpEnv || undefined };
         else delete out.web.login;
       }
       if (v.image) {

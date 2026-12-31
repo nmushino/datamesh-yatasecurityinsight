@@ -3,5 +3,6 @@
   {"name": "dummy-fixed", "port": 18502, "bad": 0, "login": "form", "spa": 0, "expect": "直した形。合格になる"},
   {"name": "dummy-spa", "port": 18503, "bad": 1, "login": "form", "spa": 1, "expect": "# の画面。出せない画面が1つある"},
   {"name": "dummy-keycloak", "port": 18504, "bad": 0, "login": "keycloak", "spa": 0, "expect": "Keycloak でログイン"},
-  {"name": "dummy-public", "port": 18505, "bad": 1, "login": "none", "spa": 0, "expect": "ログインなし。弱点あり"}
+  {"name": "dummy-public", "port": 18505, "bad": 1, "login": "none", "spa": 0, "expect": "ログインなし。弱点あり"},
+  {"name": "dummy-totp", "port": 18520, "bad": 0, "login": "totp", "spa": 0, "expect": "ワンタイムパスワードを使うログイン"}
 ]

@@ -2,12 +2,12 @@
 """Yata の診断を試すダミーの店。形は環境変数で選ぶ。手元で試すためだけのもの。
 
 BAD=1        弱点をわざと入れる (0 は直した形)
-LOGIN        form (アプリのログイン画面) / keycloak / none (ログインなし)
+LOGIN        form (アプリのログイン画面) / totp (利用者名、パスワード、ワンタイムパスワードの順) / keycloak / none (ログインなし)
 SPA=1        # で切り替わる画面を出す
 /data/NAME.token の値を /.well-known/yata-scan-allowed で返す (register.py が書く)
 送信とログアウトは標準出力に残すので、診断が押していないことを確かめられる。
 """
-import json, os, secrets, time, urllib.parse, urllib.request
+import base64, hashlib, hmac, json, os, secrets, struct, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 NAME = os.environ["NAME"]
@@ -21,6 +21,16 @@ SELF = f"http://localhost:{PORT}"
 REALM = "http://localhost:18580/realms/dummy/protocol/openid-connect"
 COOKIE = f"SID{PORT}"   # localhost はポートが違っても Cookie を共有するので、名前を分ける
 sessions, states = set(), set()
+TOTP = "JBSWY3DPEHPK3PXP"   # ダミーだけの秘密の値 (公開の例)
+pending = {}   # パスワードまで通った利用者
+
+
+def otp(at):
+    digest = hmac.new(base64.b32decode(TOTP), struct.pack(">Q", int(at // 30)), hashlib.sha1).digest()
+    start = digest[-1] & 15
+    return "%06d" % ((struct.unpack(">I", digest[start:start + 4])[0] & 0x7fffffff) % 1000000)
+
+
 busy = []   # 処理中の要求。BAD は、混むと権限の確認を省く (負荷中の確認の試験用)
 admins = set()   # 管理者のセッション
 failures, calls = {}, []   # 直した形の、ログインの失敗と呼び出しの回数
@@ -119,6 +129,10 @@ class Handler(BaseHTTPRequestHandler):
                              '<input type="text" name="username" autocomplete="off">'
                              '<input type="password" name="password" autocomplete="off">'
                              '<button type="submit">ログイン</button></form>')
+        if path == "/login" and LOGIN == "totp":
+            return self.page("ログイン", '<form method="post" action="/login/user">'
+                             '<input type="text" name="username" autocomplete="username">'
+                             '<button type="submit">次へ</button></form>')
         if path == "/login" and LOGIN == "keycloak":
             state = secrets.token_hex(16)
             states.add(state)
@@ -222,6 +236,24 @@ class Handler(BaseHTTPRequestHandler):
                 failures.pop(name, None)
                 return self.start_session(form.get("username") == [ADMIN])
             failures[name] = failures.get(name, 0) + 1
+            return self.send(401, "login failed", "text/plain")
+        if LOGIN == "totp" and self.path in ("/login/user", "/login/password", "/login/otp"):
+            form = urllib.parse.parse_qs(body)
+            value = lambda key: form.get(key, [""])[0]
+            if self.path == "/login/user" and value("username") == USER:
+                return self.page("ログイン", '<form method="post" action="/login/password">'
+                                 '<input type="password" name="password"><button type="submit">次へ</button></form>')
+            if self.path == "/login/password" and value("password") == PASSWORD:
+                ticket = secrets.token_hex(16)
+                pending[ticket] = True
+                return self.page("確認コード", f'<form method="post" action="/login/otp">'
+                                 f'<input type="hidden" name="ticket" value="{ticket}">'
+                                 '<input type="text" name="otp" autocomplete="one-time-code">'
+                                 '<button type="submit">確認</button></form>')
+            now = time.time()
+            if self.path == "/login/otp" and value("ticket") in pending and value("otp") in (otp(now - 30), otp(now)):
+                del pending[value("ticket")]
+                return self.start_session()
             return self.send(401, "login failed", "text/plain")
         print("POST", self.path, flush=True)
         self.send(200, "ok", "text/plain")

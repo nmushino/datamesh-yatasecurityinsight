@@ -411,6 +411,7 @@ const pages = {
       field('利用者名の環境変数', 'usernameEnv', { placeholder: 'YATA_SECRET_…' }),
       field('パスワードの環境変数', 'passwordEnv', { placeholder: 'YATA_SECRET_…' }),
       field('ログイン後にだけ出る文字', 'loggedInText'),
+      field('ワンタイムパスワードの環境変数 (使う場合)', 'totpEnv', { placeholder: 'YATA_SECRET_…' }),
       harInput(),
       h('label', {}, '登録する画面 (1行に1つ)', h('textarea', { name: 'screens', rows: 3 })),
       h('label', {}, '調べないパス (1行に「正規表現 理由」)', h('textarea', { name: 'excludes', rows: 3 })),
@@ -425,7 +426,7 @@ const pages = {
         config.web = { baseUrl: v.baseUrl, startPath: '/', maxMinutes: 5, screens: lines(v.screens),
           excludes: lines(v.excludes).map(l => ({ pattern: l.split(/\s+/)[0], reason: l.split(/\s+/).slice(1).join(' ') })) };
         if (v.pageUrl) config.web.login = { pageUrl: v.pageUrl, usernameEnv: v.usernameEnv,
-          passwordEnv: v.passwordEnv, loggedInText: v.loggedInText, checkPath: '/' };
+          passwordEnv: v.passwordEnv, loggedInText: v.loggedInText, checkPath: '/', totpEnv: v.totpEnv || undefined };
       }
       if (v.image) config.image = { ref: v.image, publicKey: v.publicKey || null };
       if (v.kafka) config.kafka = { configFile: v.kafka };
@@ -992,5 +993,9 @@ const dependencyCard = async name => {
     h('p', { class: 'muted' }, 'VEX で「影響なし」などと申告された脆弱性は、指摘から外し、外した件数を確認の一覧に出します。'),
     h('p', {}, saved.vex ? 'VEX を登録しています' : h('span', { class: 'muted' }, 'VEX はありません')),
     upload('VEX を登録する', '.json', 'vex'),
-    saved.vex && h('div', { class: 'actions' }, remove('vex')));
+    saved.vex && h('div', { class: 'actions' }, remove('vex')),
+    h('p', { class: 'muted' }, '検証環境の画面の対象は、OpenAPI (JSON) を登録すると、参照 (GET) の API を境界の値や型の違う値で呼びます。「API の試験」に役割があれば、最初の役割でログインします。'),
+    h('p', {}, saved.openapi ? 'API の仕様を登録しています' : h('span', { class: 'muted' }, 'API の仕様はありません')),
+    upload('API の仕様を登録する', '.json', 'openapi'),
+    saved.openapi && h('div', { class: 'actions' }, remove('openapi')));
 };

@@ -216,6 +216,15 @@ public class JobRunner {
                         new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, String>>() {});
                 all.add(engines.dependencies(target, files, config));
             }
+            // 登録した API の仕様があれば、検証環境の画面の対象だけで試す
+            Map<String, Object> spec = db.first("SELECT value FROM setting WHERE key = ?", "openapi:" + target);
+            if (!partsOnly && spec != null && "検証".equals(row.get("environment")) && config.has("web")) {
+                progress(id, "API の仕様からの試験");
+                Map<String, Object> saved = db.first("SELECT value FROM setting WHERE key = ?", "apitest:" + target);
+                all.add(engines.specification(config, (String) row.get("ownership_token"),
+                        Db.JSON.readTree((String) spec.get("value")),
+                        saved == null ? null : Db.JSON.readTree((String) saved.get("value")).path("plan")));
+            }
             // 今回調べた分は、前の回から持ち越さない
             Set<String> fresh = new HashSet<>();
             all.forEach(r -> fresh.add(r.engine()));

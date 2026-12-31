@@ -169,6 +169,17 @@ public class Engines {
         return results;
     }
 
+    public EngineResult specification(JsonNode config, String token, JsonNode spec, JsonNode plan) throws IOException {
+        try {
+            return io.quarkusdroneshop.yata.infrastructure.engine.SpecScan.run(config.path("web").path("baseUrl").asText(),
+                    token, spec, plan == null || plan.isEmpty() ? null : Db.JSON.convertValue(plan, ApiProbe.Plan.class),
+                    System::getenv, mode);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("API の仕様からの試験を中断しました");
+        }
+    }
+
     /** 依存関係のファイルを調べる。 */
     public EngineResult dependencies(String target, java.util.Map<String, String> files, JsonNode config)
             throws IOException {

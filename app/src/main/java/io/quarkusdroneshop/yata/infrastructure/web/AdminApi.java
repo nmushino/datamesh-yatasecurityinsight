@@ -116,7 +116,7 @@ public class AdminApi {
         for (String table : new String[] {"schedule", "job", "exclusion", "notification", "fix_notice", "finding", "run"}) {
             db.update("DELETE FROM " + table + " WHERE target = ?", name);
         }
-        db.update("DELETE FROM setting WHERE key IN (?, ?)", "deps:" + name, "vex:" + name);
+        db.update("DELETE FROM setting WHERE key IN (?, ?, ?)", "deps:" + name, "vex:" + name, "openapi:" + name);
         db.update("DELETE FROM setting WHERE key IN (?, ?, ?)", "apitest:" + name, "permissions:" + name,
                 "mcppin:" + name);
         db.update("DELETE FROM setting WHERE key IN (?, ?, ?, ?)", "import:openscap:" + name, "import:rhacs:" + name,
@@ -160,7 +160,7 @@ public class AdminApi {
         }
         db.query(sql.append(" SELECT 1 AS x").toString(), values.toArray());
         for (String prefix : new String[] {"apitest:", "permissions:", "mcppin:", "permdraft:", "import:openscap:", "import:rhacs:", "import:sarif:", "import:sarifref:", "kafkaexpect:", "approvalrequired:",
-                "configpending:", "confighistory:", "crawl:", "deps:", "vex:"}) {
+                "configpending:", "confighistory:", "crawl:", "deps:", "vex:", "openapi:"}) {
             db.update("UPDATE setting SET key = ? WHERE key = ?", prefix + to, prefix + name);
         }
         db.audit(caller.name(), "対象の名前の変更", to, "変更前: " + name);
@@ -659,7 +659,8 @@ public class AdminApi {
     public Map<String, Object> dependencies(@PathParam("name") String name) {
         caller.admin();
         caller.target(name);
-        return Map.of("files", List.copyOf(dependencyFiles(name).keySet()), "vex", setting("vex:" + name) != null);
+        return Map.of("files", List.copyOf(dependencyFiles(name).keySet()), "vex", setting("vex:" + name) != null,
+                "openapi", setting("openapi:" + name) != null);
     }
 
     @PUT
@@ -696,6 +697,37 @@ public class AdminApi {
         caller.target(name);
         db.update("DELETE FROM setting WHERE key = ?", "deps:" + name);
         db.audit(caller.name(), "依存関係のファイルの削除", name, null);
+    }
+
+    @PUT
+    @Path("/targets/{name}/openapi")
+    public void openapi(@PathParam("name") String name, Upload body) {
+        caller.admin();
+        Map<String, Object> target = caller.target(name);
+        if (!"検証".equals(target.get("environment")) || !Db.tree(target.get("config")).has("web")) {
+            throw new BadRequestException("API の仕様からの試験は、画面の診断をする検証環境の対象だけです");
+        }
+        JsonNode document;
+        try {
+            document = body == null || body.content() == null || body.content().length() > 2_000_000 ? null
+                    : Db.JSON.readTree(body.content());
+        } catch (java.io.IOException e) {
+            document = null;
+        }
+        if (document == null || !document.path("paths").isObject()) {
+            throw new BadRequestException("OpenAPI (JSON、2MB まで) を指定します");
+        }
+        save("openapi:" + name, document.toString());
+        db.audit(caller.name(), "API の仕様の登録", name, body.name());
+    }
+
+    @DELETE
+    @Path("/targets/{name}/openapi")
+    public void removeOpenapi(@PathParam("name") String name) {
+        caller.admin();
+        caller.target(name);
+        db.update("DELETE FROM setting WHERE key = ?", "openapi:" + name);
+        db.audit(caller.name(), "API の仕様の削除", name, null);
     }
 
     @PUT

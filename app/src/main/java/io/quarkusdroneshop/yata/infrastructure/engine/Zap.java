@@ -87,7 +87,13 @@ public final class Zap {
      * @param sessionCookie ログインの Cookie の名前。指定しないと ZAP の自動の扱いになる
      */
     public record Login(String pageUrl, String usernameEnv, String passwordEnv, String loggedInText, String checkPath,
-                        String sessionCookie) {}
+                        String sessionCookie, String totpEnv) {
+
+        public Login(String pageUrl, String usernameEnv, String passwordEnv, String loggedInText, String checkPath,
+                     String sessionCookie) {
+            this(pageUrl, usernameEnv, passwordEnv, loggedInText, checkPath, sessionCookie, null);
+        }
+    }
 
     private final String runner;
     private final String image;
@@ -184,6 +190,10 @@ public final class Zap {
                 secrets.put("YATA_WEB_USER", env.apply(config.login().usernameEnv()));
                 secrets.put("YATA_WEB_PASSWORD", env.apply(config.login().passwordEnv()));
                 command.addAll(List.of("-e", "YATA_WEB_USER", "-e", "YATA_WEB_PASSWORD"));
+                if (config.login().totpEnv() != null) {
+                    secrets.put("YATA_WEB_TOTP", env.apply(config.login().totpEnv()));
+                    command.addAll(List.of("-e", "YATA_WEB_TOTP"));
+                }
             }
             List<Path> extra = addons.files();
             for (Path file : extra) {
@@ -315,7 +325,8 @@ public final class Zap {
             require(login.sessionCookie() == null || login.sessionCookie().matches("[A-Za-z0-9_.-]+"),
                     "sessionCookie の名前が不正です");
             require(login.usernameEnv() != null && env.apply(login.usernameEnv()) != null
-                    && login.passwordEnv() != null && env.apply(login.passwordEnv()) != null,
+                    && login.passwordEnv() != null && env.apply(login.passwordEnv()) != null
+                    && (login.totpEnv() == null || env.apply(login.totpEnv()) != null),
                     "ログインの利用者名とパスワードの環境変数がありません");
         }
     }
@@ -358,8 +369,12 @@ public final class Zap {
             context.put("sessionManagement", login.sessionCookie() == null ? Map.of("method", "cookie")
                     : Map.of("method", "headers", "parameters",
                             Map.of("Cookie", login.sessionCookie() + "={%cookie:" + login.sessionCookie() + "%}")));
-            context.put("users", List.of(Map.of("name", "scan", "credentials",
-                    Map.of("username", "${YATA_WEB_USER}", "password", "${YATA_WEB_PASSWORD}"))));
+            Map<String, Object> credentials = new LinkedHashMap<>(
+                    Map.of("username", "${YATA_WEB_USER}", "password", "${YATA_WEB_PASSWORD}"));
+            if (login.totpEnv() != null) {
+                credentials.put("totp", Map.of("secret", "${YATA_WEB_TOTP}"));
+            }
+            context.put("users", List.of(Map.of("name", "scan", "credentials", credentials)));
         }
         Map<String, Object> crawl = new LinkedHashMap<>(Map.of("context", "target", "url", start,
                 "maxDuration", minutes));

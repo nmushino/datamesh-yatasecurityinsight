@@ -95,7 +95,7 @@ public class DummyApi {
         db.update("TRUNCATE screenshot, job, schedule, fix_notice, finding, exclusion, notification, run, target");
         db.update("DELETE FROM setting WHERE key IN ('datapaths', 'detection') OR key LIKE 'apitest:%' "
                 + "OR key LIKE 'authz:%' OR key LIKE 'permissions:%' OR key LIKE 'permdraft:%' "
-                + "OR key LIKE 'mcppin:%' OR key LIKE 'import:%' OR key LIKE 'kafkaexpect:%' OR key LIKE 'approvalrequired:%' OR key LIKE 'configpending:%' OR key LIKE 'confighistory:%' OR key LIKE 'crawl:%' OR key LIKE 'deps:%' OR key LIKE 'vex:%'");
+                + "OR key LIKE 'mcppin:%' OR key LIKE 'import:%' OR key LIKE 'kafkaexpect:%' OR key LIKE 'approvalrequired:%' OR key LIKE 'configpending:%' OR key LIKE 'confighistory:%' OR key LIKE 'crawl:%' OR key LIKE 'deps:%' OR key LIKE 'vex:%' OR key LIKE 'openapi:%'");
         db.audit(caller.name(), "初期化", null, null);
     }
 
@@ -141,8 +141,13 @@ public class DummyApi {
                             "maxMinutes", 3, "screens", List.of(),
                             "excludes", List.of(Map.of("pattern", "/logout", "reason", "ログアウトする"))));
                     if (!"none".equals(p.path("login").asText())) {
-                        web.put("login", Map.of("pageUrl", url + "/", "usernameEnv", secret("USER"),
-                                "passwordEnv", secret("PASSWORD"), "loggedInText", "ログイン中", "checkPath", "/"));
+                        Map<String, Object> login = new LinkedHashMap<>(Map.of("pageUrl", url + "/", "usernameEnv",
+                                secret("USER"), "passwordEnv", secret("PASSWORD"), "loggedInText", "ログイン中",
+                                "checkPath", "/"));
+                        if ("totp".equals(p.path("login").asText())) {
+                            login.put("totpEnv", secret("TOTP"));
+                        }
+                        web.put("login", login);
                     }
                     targets.put(p.path("name").asText(), Map.of("web", web));
                 }

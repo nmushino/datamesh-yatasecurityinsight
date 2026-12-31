@@ -83,6 +83,8 @@ public final class Targets {
                 require(SECRET.matcher(login.path(field).asText()).matches(),
                         "利用者名とパスワードは、YATA_SECRET_ で始まる環境変数の名前で指定します");
             }
+            require(!login.hasNonNull("totpEnv") || SECRET.matcher(login.path("totpEnv").asText()).matches(),
+                    "ワンタイムパスワードの秘密の値は、YATA_SECRET_ で始まる環境変数の名前で指定します");
             require(!login.path("loggedInText").asText().isBlank(), "ログイン後にだけ出る文字が必要です");
         }
     }

@@ -37,6 +37,20 @@ See [Why we built it](docs/why.en.md) for details.
 | Reports | Verdict, difference from the last run, printable report, per-component summary, impact simulation, JSON / SARIF | [Scanning](docs/testing.en.md) |
 | Operations | Dashboard, scheduled runs, notifications, approval of exclusions, assigned sites, operation log, emergency stop, Japanese / English, CI gate | [Setup and operation](docs/setup.en.md) |
 
+## Security audit of MCP servers
+
+Yata connects to MCP servers (Streamable HTTP), which hand data and operations to AI agents, once per role.
+
+| What is checked | Check ID |
+|---|---|
+| Whether it can be used without authentication | `MCP-AUTH` |
+| Whether a role sees tools it should not, and whether definitions changed after approval | `MCP-TOOLS` |
+| Suspicious instructions or invisible characters in tool descriptions (tool poisoning) | `MCP-DESCRIPTION` |
+| Values that look like personal data in tool descriptions | `MCP-PII` |
+| Whether the Origin is checked | `MCP-ORIGIN` |
+
+No tool is ever called. See [Scanning](docs/testing.en.md).
+
 ## Requirements
 
 | To use | You need |
@@ -165,6 +179,9 @@ The first screen is the Dashboard.
 - Target settings can be changed with "Edit" in the list (administrators; site and environment cannot be changed). Postgres, Iceberg, MCP and BOLA are for verification targets only (save the "API test" first for BOLA).
 - To use `deploy/ci/gate.sh` where sign-in is enabled, create a Keycloak client for CI (service account with `yata-operator` and assigned sites), set its ID in Yata's `YATA_OIDC_CI_CLIENTS`, and pass `YATA_TOKEN_URL`, `YATA_CLIENT_ID` and `YATA_CLIENT_SECRET`. The Tekton task has not been tried on a cluster.
 - Dependency files (pom.xml, package-lock.json, requirements.txt and so on) registered on a target page are checked in the next scan. Nothing is fetched from outside, so indirect dependencies of pom.xml are limited to what the local Maven cache holds; for requirements.txt only listed packages are checked.
+- Testing from an API specification covers only GET operations of OpenAPI (JSON). GraphQL and write APIs are not called.
+- Sign-in supports user name, password and one-time passwords (TOTP). SMS, push notifications and passkeys are not supported. TOTP has been tried only with the practice dummy, not with a real identity provider.
+- People are assigned by site or by site/project. Pass criteria and notification targets are shared by all.
 - Verified only against local practice environments, not against real platforms on OpenShift.
 - Not yet available: importing permissions from a data catalog (OpenMetadata), a recording screen.
 

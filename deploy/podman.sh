@@ -26,6 +26,8 @@ export YATA_PASSWORD="${YATA_PASSWORD:-$PASS}"
 # ダミー (deploy/dummy.sh) にログインするための値。ダミーだけで使える
 export YATA_SECRET_DUMMY_USER="${YATA_SECRET_DUMMY_USER:-yata-scan}"
 export YATA_SECRET_DUMMY_PASSWORD="${YATA_SECRET_DUMMY_PASSWORD:-$PASS}"
+# ワンタイムパスワードのダミー (dummy-totp) の秘密の値。公開の例の値
+export YATA_SECRET_DUMMY_TOTP="${YATA_SECRET_DUMMY_TOTP:-JBSWY3DPEHPK3PXP}"
 WORK="$PWD/deploy/local/work/run"
 
 stop_app() {

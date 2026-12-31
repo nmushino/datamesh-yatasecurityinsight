@@ -43,7 +43,7 @@ start_server() { # 名前 スクリプト 引数...
 up_web() {
   podman pod rm -f "$POD" >/dev/null 2>&1 || true
   local ports=(-p 127.0.0.1:18580:18580) p
-  for p in 18501 18502 18503 18504 18505; do ports+=(-p "127.0.0.1:$p:$p"); done
+  for p in 18501 18502 18503 18504 18505 18520; do ports+=(-p "127.0.0.1:$p:$p"); done
   podman pod create --name "$POD" "${ports[@]}" >/dev/null
   podman run -d --pod "$POD" --name yata-dummy-idp \
     -v "$PWD/dummy/keycloak/realm.json:/opt/keycloak/data/import/dummy-realm.json:ro" \
