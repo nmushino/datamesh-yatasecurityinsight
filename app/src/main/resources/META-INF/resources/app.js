@@ -540,22 +540,21 @@ const pages = {
       t.config.postgres && h('p', {}, 'Postgres は、データベースの説明 (COMMENT ON DATABASE) に次の値を置きます。'),
       t.config.iceberg && h('p', {}, 'Iceberg は、設定した名前空間のプロパティ yata-scan-allowed に次の値を置きます。'),
       h('pre', {}, t.ownership_token)),
-    me.admin && t.config && t.config.web && t.environment === '検証' && card('能動的な検査',
-      h('p', {}, t.config.web.activeScan
-        ? '有効です。診断のときに、SQL インジェクションや XSS などの攻撃の要求を送ります。データが壊れることがあるので、戻せるテスト用のデータを使ってください。'
-        : '無効です。画面をたどって応答を見るだけで、攻撃の要求は送りません。'),
-      h('div', { class: 'actions' }, toggleSwitch('能動的な検査', t.config.web.activeScan, async on => {
+    // 画面の調べ方の切り替えは、1つの枠にまとめる。能動的な検査は検証環境だけ
+    me.admin && t.config && t.config.web && card('検査の切り替え',
+      h('div', { class: 'switches' }, t.environment === '検証' && h('div', {}, h('div', { class: 'actions' }, toggleSwitch('能動的な検査', t.config.web.activeScan, async on => {
         if (on && !confirm(translated('この対象に攻撃の要求を送ります。データが壊れてもよい検証環境ですか？'))) return;
         await api(`/admin/targets/${t.name}/active-scan`, 'PUT', { on });
         await render();
-      }))),
-    me.admin && t.config && t.config.web && card('画面キャプチャ', h('p', {}, t.config.web.screenshots
-        ? '撮ります。画像には画面の値がそのまま写ります。担当者と管理者だけが見られ、最新の1回分を残します。'
-        : '撮りません。画像には画面の値がそのまま写るため、テスト用のデータを使う検証環境だけで撮れます。'),
-      t.environment === '検証' && h('div', { class: 'actions' }, toggleSwitch('画面キャプチャを撮る', t.config.web.screenshots, async on => {
+      })), h('p', { class: 'muted' }, t.config.web.activeScan
+        ? '有効です。診断のときに、SQL インジェクションや XSS などの攻撃の要求を送ります。データが壊れることがあるので、戻せるテスト用のデータを使ってください。'
+        : '無効です。画面をたどって応答を見るだけで、攻撃の要求は送りません。')),
+      h('div', {}, t.environment === '検証' && h('div', { class: 'actions' }, toggleSwitch('画面キャプチャを撮る', t.config.web.screenshots, async on => {
         await api(`/admin/targets/${t.name}/screenshots`, 'PUT', { on });
         await render();
-      }))),
+      })), h('p', { class: 'muted' }, t.config.web.screenshots
+        ? '撮ります。画像には画面の値がそのまま写ります。担当者と管理者だけが見られ、最新の1回分を残します。'
+        : '撮りません。画像には画面の値がそのまま写るため、テスト用のデータを使う検証環境だけで撮れます。')))),
     me.admin && t.status === 'ACTIVE' && checkCard(t),
     me.admin && t.status === 'ACTIVE' && t.environment === '検証' && t.config.kafka && aclCard(t),
     me.admin && t.status === 'ACTIVE' && t.environment === '検証' && (t.config.postgres || t.config.iceberg)
