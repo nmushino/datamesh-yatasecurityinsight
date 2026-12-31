@@ -166,7 +166,7 @@ public class Api {
         db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 "underload:" + name, String.valueOf(body.minutes()));
         try {
-            Map<String, Object> job = run(name);
+            Map<String, Object> job = run(name, null);
             db.audit(caller.name(), "負荷中の確認の開始", name, body.minutes() + " 分");
             return job;
         } catch (RuntimeException e) {
@@ -177,21 +177,28 @@ public class Api {
 
     @POST
     @Path("/targets/{name}/jobs")
-    public Map<String, Object> run(@PathParam("name") String name) {
+    public Map<String, Object> run(@PathParam("name") String name,
+            @jakarta.ws.rs.QueryParam("scope") String scope) {
         Map<String, Object> target = caller.operated(name);
+        if (scope != null && !scope.equals("crawl")) {
+            throw new BadRequestException("指定できるのは巡回だけです");
+        }
+        if (scope != null && db.first("SELECT 1 AS x FROM target WHERE name = ? AND config -> 'web' IS NOT NULL", name) == null) {
+            throw new BadRequestException("巡回は、画面の診断をする対象だけです");
+        }
         if (db.stopped()) {
             throw new BadRequestException("緊急停止中です");
         }
         if (!target.get("status").equals("ACTIVE")) {
             throw new BadRequestException("対象が承認されていません");
         }
-        Map<String, Object> job = db.first("INSERT INTO job (target, requested_by, status) SELECT ?, ?, 'QUEUED' "
+        Map<String, Object> job = db.first("INSERT INTO job (target, requested_by, status, scope) SELECT ?, ?, 'QUEUED', ? "
                 + "WHERE NOT EXISTS (SELECT 1 FROM job WHERE target = ? AND status IN ('QUEUED', 'RUNNING')) "
-                + "RETURNING id", name, caller.name(), name);
+                + "RETURNING id", name, caller.name(), scope == null ? "all" : scope, name);
         if (job == null) {
             throw new BadRequestException("この対象は、実行を待っているか実行中です");
         }
-        db.audit(caller.name(), "実行", name, null);
+        db.audit(caller.name(), "実行", name, scope == null ? null : "巡回だけ");
         return job;
     }
 
@@ -286,11 +293,25 @@ public class Api {
                 .forEach(c -> reach.add(Db.JSON.convertValue(c, Map.class))));
         result.put("reach", reach);
         result.put("findings", findings);
+        result.put("sbom", db.first("SELECT 1 AS x FROM sbom WHERE run_id = ?", id) != null);
         result.put("operates", caller.access().operates((String) caller.target(target).get("site")));
         return result;
     }
 
-    /** 手元のモデルによる評価。指摘を指定すれば1件、なければ結果の全体。答えは保存せず、合否にも使わない。 */
+    /** 保存した評価。まだなければ空。 */
+    @GET
+    @Path("/runs/{id}/advice")
+    public Map<String, Object> savedAdvice(@PathParam("id") long id,
+            @jakarta.ws.rs.QueryParam("fingerprint") String fingerprint) {
+        String target = (String) runRow(id).get("target");
+        Caller.require(caller.access().operates((String) caller.target(target).get("site")));
+        Map<String, Object> row = db.first("SELECT value::text AS value FROM advice WHERE run_id = ? AND fingerprint = ?",
+                id, fingerprint == null ? "" : fingerprint);
+        return row == null ? Map.of()
+                : Db.JSON.convertValue(Db.tree(readJson(row.get("value"))), Map.class);
+    }
+
+    /** 手元のモデルによる評価。指摘を指定すれば1件、なければ結果の全体。答えは評価し直すまで残し、合否には使わない。 */
     @POST
     @Path("/runs/{id}/advice")
     public Map<String, Object> advice(@PathParam("id") long id, Question question) {
@@ -326,11 +347,83 @@ public class Api {
         try {
             String text = advisor.advise(findings.subList(0, Math.min(30, findings.size())));
             db.audit(caller.name(), "AI の評価", target, "run " + id);
-            return Map.of("text", text, "model", advisor.model().orElse(""), "count", Math.min(30, findings.size()),
-                    "total", findings.size());
+            Map<String, Object> answer = Map.of("text", text, "model", advisor.model().orElse(""),
+                    "count", Math.min(30, findings.size()), "total", findings.size(), "by", caller.name(),
+                    "at", java.time.OffsetDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString());
+            db.update("INSERT INTO advice (run_id, fingerprint, value) VALUES (?, ?, ?::jsonb) "
+                    + "ON CONFLICT (run_id, fingerprint) DO UPDATE SET value = excluded.value",
+                    id, question.fingerprint() == null ? "" : question.fingerprint(), Db.tree(answer));
+            return answer;
         } catch (IllegalStateException e) {
             throw new BadRequestException(e.getMessage());
         }
+    }
+
+    @GET
+    @Path("/runs/{id}/sbom/{format}")
+    public jakarta.ws.rs.core.Response sbom(@PathParam("id") long id, @PathParam("format") String format) {
+        runRow(id);
+        Map<String, Object> row = db.first("SELECT value FROM sbom WHERE run_id = ? AND format = ?", id, format);
+        if (row == null) {
+            throw new NotFoundException();
+        }
+        return download(row.get("value"), "yata-run" + id + (format.equals("cyclonedx") ? ".cdx.json" : ".spdx.json"));
+    }
+
+    /**
+     * この回の脆弱性を OpenVEX で出す。Yata は影響がないことを確かめないので、状態はすべて affected。
+     * 除外を承認したものは、その理由を対応の欄に書く。
+     */
+    @GET
+    @Path("/runs/{id}/vex")
+    public jakarta.ws.rs.core.Response vex(@PathParam("id") long id) {
+        Map<String, Object> run = runRow(id);
+        String target = (String) run.get("target");
+        Caller.require(caller.access().operates((String) caller.target(target).get("site")));
+        Map<String, String> purls = new java.util.HashMap<>();
+        Map<String, Object> bom = db.first("SELECT value FROM sbom WHERE run_id = ? AND format = 'cyclonedx'", id);
+        if (bom != null) {
+            readJson(bom.get("value")).path("components").forEach(c -> purls.put(
+                    c.path("name").asText() + "@" + c.path("version").asText(), c.path("purl").asText()));
+        }
+        Map<String, String> excluded = new java.util.HashMap<>();
+        db.query("SELECT engine, fingerprint, reason FROM exclusion WHERE target = ? AND status = 'APPROVED' "
+                + "AND expires >= current_date", target).forEach(e -> excluded.put(
+                        e.get("engine") + "/" + e.get("fingerprint"), (String) e.get("reason")));
+        List<Map<String, Object>> statements = new ArrayList<>();
+        JsonNode diff = Db.tree(run.get("diff"));
+        for (String state : List.of("added", "continuing", "unconfirmed")) {
+            for (JsonNode item : diff.path(state)) {
+                JsonNode f = item.path("finding");
+                JsonNode evidence = f.path("evidence");
+                if (!evidence.hasNonNull("cve")) {
+                    continue;
+                }
+                String name = evidence.path("component").asText();
+                String installed = evidence.path("installed").asText();
+                String reason = excluded.get(item.path("engine").asText() + "/" + f.path("fingerprint").asText());
+                String fixed = evidence.path("fixed").asText();
+                statements.add(Map.of("vulnerability", Map.of("name", evidence.path("cve").asText()),
+                        "products", List.of(Map.of("@id", purls.getOrDefault(name + "@" + installed,
+                                "pkg:generic/" + name + "@" + installed))),
+                        "status", "affected",
+                        "action_statement", reason != null ? "リスクを受け入れて除外: " + reason
+                                : fixed.isEmpty() ? "直った版はまだありません" : fixed + " に更新する"));
+            }
+        }
+        Map<String, Object> document = new java.util.LinkedHashMap<>();
+        document.put("@context", "https://openvex.dev/ns/v0.2.0");
+        document.put("@id", "urn:yata:run:" + id);
+        document.put("author", "Yata Security Insight");
+        document.put("timestamp", run.get("evaluated_at").toString());
+        document.put("version", 1);
+        document.put("statements", statements);
+        return download(Db.tree(document).toString(), "yata-run" + id + ".openvex.json");
+    }
+
+    private static jakarta.ws.rs.core.Response download(Object body, String file) {
+        return jakarta.ws.rs.core.Response.ok(body, "application/json")
+                .header("Content-Disposition", "attachment; filename=\"" + file + "\"").build();
     }
 
     @PUT
@@ -572,7 +665,7 @@ public class Api {
                 + "f.detail->'evidence'->>'component' AS component, f.detail->'evidence'->>'cve' AS cve, f.due, "
                 + "f.detail->'evidence'->>'installed' AS installed, f.detail->'evidence'->>'fixed' AS fixed, "
                 + "f.last_run FROM finding f JOIN target t ON t.name = f.target WHERE f.status = 'OPEN' AND "
-                + "f.engine IN ('trivy', 'rhacs') ORDER BY severity, component, cve LIMIT 2000")
+                + "f.engine IN ('trivy', 'rhacs', 'deps') ORDER BY severity, component, cve LIMIT 2000")
                 .stream().filter(c -> a.sees((String) c.get("site"))).toList();
     }
 

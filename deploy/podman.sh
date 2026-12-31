@@ -56,6 +56,7 @@ case "${1:-up}" in
     YATA_DUMMY_HOME="$PWD" YATA_HTTP_PORT=$PORT YATA_PUBLIC_URL=http://localhost:$PORT YATA_MODE=local \
       YATA_DB_URL=jdbc:postgresql://localhost:15400/yata YATA_DB_USER=yata YATA_DB_PASSWORD=$PASS \
       YATA_OIDC_ISSUER=http://localhost:18400/realms/yata YATA_OIDC_CLIENT_SECRET=$PASS \
+      YATA_OIDC_CI_CLIENTS="${YATA_OIDC_CI_CLIENTS-yata-ci}" \
       YATA_ZAP_NETWORK="${YATA_ZAP_NETWORK:-host}" YATA_FILES_DIR="${YATA_FILES_DIR:-$PWD/deploy/local/work/files}" \
       YATA_ZAP_ADDONS="${YATA_ZAP_ADDONS:-$PWD/deploy/local/work/zap-addons}" \
       YATA_ZAP_VERSIONS_URL="${YATA_ZAP_VERSIONS_URL-https://raw.githubusercontent.com/zaproxy/zap-admin/master/ZapVersions-2.17.xml}" \

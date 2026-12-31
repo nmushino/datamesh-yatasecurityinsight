@@ -2,12 +2,30 @@
 # CI の合否。対象の診断を依頼し、終わるまで待って、結果が合格でなければ失敗にする。
 #   使い方: YATA_URL=http://localhost:8400 gate.sh 対象の名前
 #   ALLOW_REFERENCE=1 なら、「参考 (問題なし)」も通す (手元の確認用)
-# 注意: Yata はブラウザのログインだけに対応している。ログインを有効にした環境では、まだ使えない。
+# ログインが有効な環境では、CI 用のクライアントでトークンを取る (Yata 側で YATA_OIDC_CI_CLIENTS に指定する)。
+#   YATA_TOKEN_URL (例: https://keycloak/realms/yata/protocol/openid-connect/token)、
+#   YATA_CLIENT_ID、YATA_CLIENT_SECRET。秘密の値は CI の秘密の仕組みで渡す
 set -euo pipefail
 : "${YATA_URL:?YATA_URL を指定する}"
 target="${1:?対象の名前を指定する}"
 [[ $target =~ ^[a-z0-9-]+$ ]] || { echo "対象の名前が不正です" >&2; exit 2; }
-api() { curl -fsS --max-time 30 -H "X-Yata: 1" "$@"; }
+# 秘密の値とトークンは、引数に出さないように標準入力で curl に渡す
+token() {
+  printf 'data-urlencode = "client_secret=%s"\n' "$YATA_CLIENT_SECRET" |
+    curl -fsS --max-time 30 -K - -d grant_type=client_credentials --data-urlencode "client_id=$YATA_CLIENT_ID" "$YATA_TOKEN_URL" |
+    python3 -I -c 'import json,sys; print(json.load(sys.stdin)["access_token"])'
+}
+api() {
+  if [[ -n ${YATA_TOKEN_URL:-} ]]; then
+    # トークンは短い時間で切れるので、呼ぶたびに取り直す
+    local t
+    t=$(token)
+    printf 'header = "Authorization: Bearer %s"\n' "$t" |
+      curl -fsS --max-time 30 -K - -H "X-Yata: 1" -H "X-Requested-With: JavaScript" "$@"
+  else
+    curl -fsS --max-time 30 -H "X-Yata: 1" -H "X-Requested-With: JavaScript" "$@"
+  fi
+}
 job=$(api -X POST "$YATA_URL/api/targets/$target/jobs" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 for _ in $(seq 1 360); do
   read -r status run < <(api "$YATA_URL/api/jobs" | python3 -I -c '

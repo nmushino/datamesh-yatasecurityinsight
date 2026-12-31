@@ -352,9 +352,7 @@ function advice(runId, fingerprint) {
       h('div', { class: 'skeleton', 'aria-hidden': 'true' }, h('i', {}), h('i', {}), h('i', {}), h('i', {}))));
     translate(out);
     try {
-      const a = await api(`/runs/${runId}/advice`, 'POST', { fingerprint: fingerprint || null });
-      out.replaceChildren(answer(a.text),
-        h('p', { class: 'muted' }, `モデル ${a.model}、指摘 ${a.count} / ${a.total} 件を見ています。`));
+      show(await api(`/runs/${runId}/advice`, 'POST', { fingerprint: fingerprint || null }));
     } catch (e) {
       out.replaceChildren(h('p', { class: 'warn' }, e.message));
       translate(out);
@@ -363,6 +361,17 @@ function advice(runId, fingerprint) {
     }
     run.disabled = false;
   } }, 'AI で評価する');
+  const show = a => {
+    out.replaceChildren(answer(a.text),
+      h('p', { class: 'muted' }, `モデル ${a.model}、指摘 ${a.count} / ${a.total} 件を見ています。`),
+      h('p', { class: 'muted' }, `${time(a.at)} ${a.by}`));
+    run.textContent = '再評価する';
+    translate(run);
+    translate(out);
+  };
+  // 一度評価した内容は、再評価するまで出し続ける
+  api(`/runs/${runId}/advice` + (fingerprint ? '?fingerprint=' + encodeURIComponent(fingerprint) : ''))
+    .then(a => { if (a.text && !run.disabled) show(a); }).catch(() => {});
   return card('AI の評価 (参考)', h('p', { class: 'muted' },
     '手元のモデルが指摘の種類と場所を読んで作ります。間違うことがあります。合否には使いません。'), h('div', { class: 'actions' }, run), out);
 }
@@ -435,10 +444,18 @@ const pages = {
     }, 'primary')),
     me.admin && card('名前を変える', form([field('新しい名前 (英小文字、数字、-)', 'name', { value: t.name, maxlength: '63' })],
       '名前を変える', async v => { await api(`/admin/targets/${t.name}/name`, 'PUT', { name: v.name }); location.hash = '#target/' + v.name; })),
-    card(null, h('p', {}, `サイト: ${t.site} / 環境: ${t.environment} / 状態: ${STATUS[t.status]}`)),
+    card(null, h('dl', { class: 'facts' }, [['サイト', t.site, ''], ['環境', t.environment, t.environment === '本番' ? 'warn' : 'info'],
+      ['状態', STATUS[t.status], { ACTIVE: 'ok', PENDING: 'warn', REJECTED: 'bad' }[t.status] || '']]
+      .map(([label, value, tone]) => h('div', {}, h('dt', {}, label), h('dd', {}, h('span', { class: 'pill ' + tone }, value)))))),
     me.admin && t.environment === '検証' && t.status === 'ACTIVE' && t.config && t.config.kafka && await KafkaExpectation(t.name),
     t.config && card('設定', h('pre', {}, JSON.stringify(t.config, null, 2)),
-      me.admin && t.environment === '検証' && h('p', {}, link('#settings/' + t.name, '設定を編集する'))),
+      h('div', { class: 'actions' },
+        me.admin && t.environment === '検証' && h('a', { class: 'button', href: '#settings/' + t.name }, '設定を編集する'),
+        // 巡回だけを実行して、画面の一覧を新しくする。指摘と合否は変えない
+        t.config.web && t.status === 'ACTIVE' && (me.admin || me.operator) && button('画面を取り直す', async () => {
+          await api(`/targets/${t.name}/jobs?scope=crawl`, 'POST');
+          location.hash = '#progress';
+        }))),
     t.ownership_token && (t.config.web || t.config.mcp || t.config.postgres || t.config.iceberg) && card('所有の確認',
       (t.config.web || t.config.mcp) && h('p', {}, '対象の /.well-known/yata-scan-allowed に、次の値を置きます。'),
       t.config.postgres && h('p', {}, 'Postgres は、データベースの説明 (COMMENT ON DATABASE) に次の値を置きます。'),
@@ -464,6 +481,7 @@ const pages = {
     card('監査に出す証跡', h('p', { class: 'muted' }, '権限の表の版と承認者、最新の診断で試した組、判定、除外、修正の連絡をまとめた JSON です。値は含みません。'),
       h('div', { class: 'actions' }, h('a', { class: 'button', href: `/api/targets/${t.name}/evidence` }, '証跡をダウンロード'))),
     card('これまでの結果', reportTable(t.runs, (await api('/jobs')).filter(j => j.target === t.name), false)),
+    me.admin && await dependencyCard(t.name),
     // 外部の検査の結果は、一番下に置く
     me.admin && await Imports(t.name)];
   },
@@ -539,7 +557,10 @@ const pages = {
     return [title(r.name || r.target + ' の診断レポート',
         h('a', { class: 'button primary', href: `/api/runs/${r.id}/report.html`, target: '_blank', rel: 'noopener' }, 'レポート (印刷で PDF)'),
         h('a', { class: 'button', href: `/api/runs/${r.id}/report.json` }, 'JSON'),
-        h('a', { class: 'button', href: `/api/runs/${r.id}/report.sarif` }, 'SARIF')),
+        h('a', { class: 'button', href: `/api/runs/${r.id}/report.sarif` }, 'SARIF'),
+        r.sbom && h('a', { class: 'button', href: `/api/runs/${r.id}/sbom/cyclonedx` }, 'SBOM (CycloneDX)'),
+        r.sbom && h('a', { class: 'button', href: `/api/runs/${r.id}/sbom/spdx-json` }, 'SBOM (SPDX)'),
+        r.operates && r.findings.some(f => f.finding.evidence.cve) && h('a', { class: 'button', href: `/api/runs/${r.id}/vex` }, 'VEX (OpenVEX)')),
       r.operates && card('レポートの名前', form([field('名前 (空にすると元の表示)', 'name', { value: r.name, maxlength: '100' })],
         '名前を付ける', v => api(`/runs/${r.id}/name`, 'PUT', { name: v.name }))),
       r.name && h('p', {}, `対象: ${r.target}`),
@@ -918,7 +939,7 @@ const SiteSecretsCard = async () => {
 
 // この回の部品の指摘を、部品 (版) ごとに1行にまとめる。部品の指摘がない回には出さない
 const libraryCard = async r => {
-  const rows = r.findings.filter(f => ['trivy', 'rhacs'].includes(f.engine) && f.diff !== 'resolved')
+  const rows = r.findings.filter(f => ['trivy', 'rhacs', 'deps'].includes(f.engine) && f.diff !== 'resolved')
     .map(f => ({ ...f.finding.evidence, severity: f.finding.severity, due: f.record && f.record.due }))
     .filter(c => c.component);
   if (!rows.length) return null;
@@ -951,4 +972,25 @@ const libraryCard = async r => {
     parts.map(p => [badge(order[p.level]), h('b', {}, p.first.component), p.first.installed || '-',
       p.fixed.join('、') || h('span', { class: 'muted' }, 'まだありません'), ...p.count, ids(p.list), p.due || '-', estimate(p.list)]))),
     h('p', { class: 'muted' }, '年間確率と損益は、参考値がある CVE だけに表示します。その脆弱性が1つ残っていた場合の試算です。'));
+};
+
+// 依存関係のファイル (ロックファイル、SBOM) と VEX の登録。次の診断から使う
+const dependencyCard = async name => {
+  const saved = await api(`/admin/targets/${name}/dependencies`);
+  const upload = (label, accept, path) => h('label', {}, label, h('input', { type: 'file', accept, onchange: act(async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    await api(`/admin/targets/${name}/${path}`, 'PUT', { name: file.name, content: await file.text() });
+    await render();
+  }) }));
+  const remove = path => button('登録を消す', async () => { await api(`/admin/targets/${name}/${path}`, 'DELETE'); await render(); }, 'danger');
+  return card('依存関係と VEX',
+    h('p', { class: 'muted' }, 'pom.xml、package-lock.json、requirements.txt などのロックファイルか、SBOM (.cdx.json、.spdx.json) を登録すると、次の診断で脆弱性を調べます。requirements.txt は書いてある部品だけで、間接の依存は分かりません。'),
+    h('p', {}, saved.files.length ? saved.files.join('、') : h('span', { class: 'muted' }, 'まだありません')),
+    upload('ファイルを足す', '.xml,.json,.txt,.lock,.lockfile,.mod,.yaml', 'dependencies'),
+    saved.files.length > 0 && h('div', { class: 'actions' }, remove('dependencies')),
+    h('p', { class: 'muted' }, 'VEX で「影響なし」などと申告された脆弱性は、指摘から外し、外した件数を確認の一覧に出します。'),
+    h('p', {}, saved.vex ? 'VEX を登録しています' : h('span', { class: 'muted' }, 'VEX はありません')),
+    upload('VEX を登録する', '.json', 'vex'),
+    saved.vex && h('div', { class: 'actions' }, remove('vex')));
 };

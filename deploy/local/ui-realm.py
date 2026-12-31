@@ -12,6 +12,12 @@ def user(name, group):
             "credentials": [{"type": "password", "value": PASSWORD}]}
 
 
+def mapper():
+    return [{"name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
+             "config": {"claim.name": "groups", "full.path": "false", "access.token.claim": "true",
+                        "id.token.claim": "true"}}]
+
+
 port = sys.argv[1] if len(sys.argv) > 1 else "8400"
 groups = ["yata-admin", "yata-operator", "yata-viewer"]
 print(json.dumps({
@@ -21,9 +27,11 @@ print(json.dumps({
                  "standardFlowEnabled": True,
                  "redirectUris": [f"http://localhost:{port}/*"],
                  "attributes": {"post.logout.redirect.uris": f"http://localhost:{port}/*"},
-                 "protocolMappers": [{"name": "groups", "protocol": "openid-connect",
-                                      "protocolMapper": "oidc-group-membership-mapper",
-                                      "config": {"claim.name": "groups", "full.path": "false",
-                                                 "access.token.claim": "true", "id.token.claim": "true"}}]}],
+                 "protocolMappers": mapper()},
+                # CI (deploy/ci/gate.sh) の確認用。ブラウザのログインはしない
+                {"clientId": "yata-ci", "enabled": True, "secret": PASSWORD, "publicClient": False,
+                 "standardFlowEnabled": False, "serviceAccountsEnabled": True, "protocolMappers": mapper()}],
     "users": [user("yata-admin1", "yata-admin"), user("yata-op1", "yata-operator"),
-              user("yata-view1", "yata-viewer")]}, indent=1))
+              user("yata-view1", "yata-viewer"),
+              {"username": "service-account-yata-ci", "enabled": True, "serviceAccountClientId": "yata-ci",
+               "groups": ["yata-operator"]}]}, indent=1))

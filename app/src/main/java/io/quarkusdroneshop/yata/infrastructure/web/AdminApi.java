@@ -1,5 +1,6 @@
 package io.quarkusdroneshop.yata.infrastructure.web;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.quarkusdroneshop.yata.model.EngineResult;
 import io.quarkusdroneshop.yata.infrastructure.engine.Rhacs;
 import io.quarkusdroneshop.yata.infrastructure.engine.SarifImport;
@@ -115,6 +116,7 @@ public class AdminApi {
         for (String table : new String[] {"schedule", "job", "exclusion", "notification", "fix_notice", "finding", "run"}) {
             db.update("DELETE FROM " + table + " WHERE target = ?", name);
         }
+        db.update("DELETE FROM setting WHERE key IN (?, ?)", "deps:" + name, "vex:" + name);
         db.update("DELETE FROM setting WHERE key IN (?, ?, ?)", "apitest:" + name, "permissions:" + name,
                 "mcppin:" + name);
         db.update("DELETE FROM setting WHERE key IN (?, ?, ?, ?)", "import:openscap:" + name, "import:rhacs:" + name,
@@ -158,7 +160,7 @@ public class AdminApi {
         }
         db.query(sql.append(" SELECT 1 AS x").toString(), values.toArray());
         for (String prefix : new String[] {"apitest:", "permissions:", "mcppin:", "permdraft:", "import:openscap:", "import:rhacs:", "import:sarif:", "import:sarifref:", "kafkaexpect:", "approvalrequired:",
-                "configpending:", "confighistory:", "crawl:"}) {
+                "configpending:", "confighistory:", "crawl:", "deps:", "vex:"}) {
             db.update("UPDATE setting SET key = ? WHERE key = ?", prefix + to, prefix + name);
         }
         db.audit(caller.name(), "対象の名前の変更", to, "変更前: " + name);
@@ -643,6 +645,87 @@ public class AdminApi {
         secrets.save(body.site().strip(), new java.util.TreeSet<>(body.names()));
         db.audit(caller.name(), "サイトの秘密の名前の割り当て", null,
                 body.site().strip() + " " + String.join(", ", body.names()));
+    }
+
+    public record Upload(String name, String content) {}
+
+    private static final java.util.regex.Pattern DEPENDENCY_FILE = java.util.regex.Pattern.compile(
+            "pom\\.xml|package-lock\\.json|yarn\\.lock|pnpm-lock\\.yaml|requirements\\.txt|poetry\\.lock|go\\.mod|Cargo\\.lock"
+            + "|Gemfile\\.lock|composer\\.lock|gradle\\.lockfile|[A-Za-z0-9][A-Za-z0-9._-]{0,80}\\.(cdx|spdx)\\.json");
+
+    /** 依存関係のファイルと VEX の、登録の状況。内容は返さない。 */
+    @GET
+    @Path("/targets/{name}/dependencies")
+    public Map<String, Object> dependencies(@PathParam("name") String name) {
+        caller.admin();
+        caller.target(name);
+        return Map.of("files", List.copyOf(dependencyFiles(name).keySet()), "vex", setting("vex:" + name) != null);
+    }
+
+    @PUT
+    @Path("/targets/{name}/dependencies")
+    public void addDependency(@PathParam("name") String name, Upload body) {
+        caller.admin();
+        caller.target(name);
+        if (body == null || body.name() == null || body.content() == null || body.content().length() > 2_000_000
+                || !DEPENDENCY_FILE.matcher(body.name()).matches()) {
+            throw new BadRequestException("pom.xml などのロックファイルか、.cdx.json / .spdx.json の SBOM を指定します (2MB まで)");
+        }
+        Map<String, String> files = dependencyFiles(name);
+        files.put(body.name(), body.content());
+        if (files.size() > 10) {
+            throw new BadRequestException("ファイルは10個までです");
+        }
+        save("deps:" + name, Db.tree(files).toString());
+        db.audit(caller.name(), "依存関係のファイルの登録", name, body.name());
+    }
+
+    private Map<String, String> dependencyFiles(String name) {
+        Map<String, String> files = new LinkedHashMap<>();
+        JsonNode saved = json(setting("deps:" + name));
+        if (saved != null) {
+            saved.fields().forEachRemaining(e -> files.put(e.getKey(), e.getValue().asText()));
+        }
+        return files;
+    }
+
+    @DELETE
+    @Path("/targets/{name}/dependencies")
+    public void clearDependencies(@PathParam("name") String name) {
+        caller.admin();
+        caller.target(name);
+        db.update("DELETE FROM setting WHERE key = ?", "deps:" + name);
+        db.audit(caller.name(), "依存関係のファイルの削除", name, null);
+    }
+
+    @PUT
+    @Path("/targets/{name}/vex")
+    public void vex(@PathParam("name") String name, Upload body) {
+        caller.admin();
+        caller.target(name);
+        JsonNode document;
+        try {
+            document = body == null || body.content() == null || body.content().length() > 2_000_000 ? null
+                    : Db.JSON.readTree(body.content());
+        } catch (java.io.IOException e) {
+            document = null;
+        }
+        // OpenVEX、CycloneDX、CSAF のどれか
+        if (document == null || !(document.path("@context").asText().contains("openvex")
+                || document.path("bomFormat").asText().equals("CycloneDX") || document.has("document"))) {
+            throw new BadRequestException("OpenVEX、CycloneDX、CSAF の VEX (JSON、2MB まで) を指定します");
+        }
+        save("vex:" + name, document.toString());
+        db.audit(caller.name(), "VEX の登録", name, body.name());
+    }
+
+    @DELETE
+    @Path("/targets/{name}/vex")
+    public void removeVex(@PathParam("name") String name) {
+        caller.admin();
+        caller.target(name);
+        db.update("DELETE FROM setting WHERE key = ?", "vex:" + name);
+        db.audit(caller.name(), "VEX の削除", name, null);
     }
 
     @POST

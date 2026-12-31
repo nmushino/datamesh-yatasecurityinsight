@@ -7,6 +7,7 @@ import io.quarkusdroneshop.yata.model.EngineResult;
 import io.quarkusdroneshop.yata.model.Finding;
 import io.quarkusdroneshop.yata.model.Status;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
@@ -14,6 +15,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
 /**
  * Trivy を実行して共通形式にする。何を調べたかは出力から分からないので、実行もここで行う。
@@ -29,11 +31,23 @@ public final class Trivy {
     /** @param image レジストリのイメージ名。tar を調べる場合は null */
     public static EngineResult scan(String trivy, boolean offline, String target, String image, Path tar,
                                     String mode) {
+        return scan(trivy, offline, target, image, tar, mode, null, (format, sbom) -> {});
+    }
+
+    /**
+     * @param vex  脆弱性の影響の申告 (VEX)。該当する指摘は外す
+     * @param sbom 調べたイメージの SBOM の受け取り先
+     */
+    public static EngineResult scan(String trivy, boolean offline, String target, String image, Path tar,
+                                    String mode, Path vex, BiConsumer<String, String> sbom) {
         String startedAt = now();
         try {
             var version = JSON.readTree(Commands.run(List.of(trivy, "version", "--format", "json")).stdout());
             List<String> command = new ArrayList<>(List.of(trivy, "image", "--quiet", "--format", "json",
-                    "--scanners", "vuln,secret"));
+                    "--scanners", "vuln,secret", "--list-all-pkgs"));
+            if (vex != null) {
+                command.addAll(List.of("--vex", vex.toString(), "--show-suppressed"));
+            }
             if (offline) {
                 command.addAll(List.of("--skip-db-update", "--skip-java-db-update", "--offline-scan"));
             }
@@ -48,10 +62,122 @@ public final class Trivy {
             }
             // 実行の後でもう一度読む。実行中に脆弱性情報が更新される場合がある
             var after = JSON.readTree(Commands.run(List.of(trivy, "version", "--format", "json")).stdout());
-            return parse(JSON.readTree(output.stdout()), target, mode, startedAt,
+            EngineResult result = parse(JSON.readTree(output.stdout()), target, mode, startedAt,
                     version.path("Version").asText(), after.path("VulnerabilityDB").path("UpdatedAt").asText(null));
+            export(trivy, output.stdout(), sbom);
+            return result;
         } catch (IOException e) {
             return failed(target, mode, startedAt, "trivy を実行できません: " + e.getClass().getSimpleName());
+        }
+    }
+
+    /** 同じ結果から SBOM を作る。作れなくても、診断の結果は変えない。 */
+    private static void export(String trivy, String report, BiConsumer<String, String> sbom) throws IOException {
+        Path file = Files.createTempFile("yata-report", ".json");
+        try {
+            Files.writeString(file, report);
+            for (String format : List.of("cyclonedx", "spdx-json")) {
+                var converted = Commands.run(List.of(trivy, "convert", "--quiet", "--format", format, file.toString()));
+                if (converted.exitCode() == 0) {
+                    sbom.accept(format, converted.stdout());
+                }
+            }
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    /**
+     * 依存関係のファイル (ロックファイルや SBOM) を調べる。ファイルの中の参照先へは通信しない。
+     *
+     * @param files 名前と内容。SBOM は名前で見分ける
+     */
+    public static EngineResult files(String trivy, boolean offline, String target, Map<String, String> files, Path vex,
+                                     String mode) {
+        String startedAt = now();
+        List<Finding> findings = new ArrayList<>();
+        List<String> empty = new ArrayList<>();
+        int excluded = 0;
+        Path work = null;
+        try {
+            var version = JSON.readTree(Commands.run(List.of(trivy, "version", "--format", "json")).stdout());
+            work = Files.createTempDirectory("yata-deps");
+            for (var file : files.entrySet()) {
+                Path directory = Files.createDirectory(work.resolve(Integer.toString(files.size() + findings.size())
+                        + "-" + Math.abs(file.getKey().hashCode())));
+                Path path = Files.writeString(directory.resolve(file.getKey()), file.getValue());
+                boolean isSbom = isSbom(file.getKey());
+                List<String> command = new ArrayList<>(List.of(trivy, isSbom ? "sbom" : "fs", "--quiet", "--format",
+                        "json", "--scanners", "vuln", "--offline-scan", "--list-all-pkgs"));
+                if (offline) {
+                    command.addAll(List.of("--skip-db-update", "--skip-java-db-update"));
+                }
+                if (vex != null) {
+                    command.addAll(List.of("--vex", vex.toString(), "--show-suppressed"));
+                }
+                command.add((isSbom ? path : directory).toString());
+                var output = Commands.run(command);
+                if (output.exitCode() != 0) {
+                    return dependencyFailed(target, mode, startedAt, file.getKey() + " を trivy で調べられません");
+                }
+                JsonNode results = JSON.readTree(output.stdout()).path("Results");
+                int packages = 0;
+                for (JsonNode result : results) {
+                    packages += result.path("Packages").size();
+                    excluded += result.path("ExperimentalModifiedFindings").size();
+                    for (JsonNode v : result.path("Vulnerabilities")) {
+                        String component = v.path("PkgName").asText();
+                        Map<String, Object> evidence = new LinkedHashMap<>();
+                        evidence.put("component", component);
+                        evidence.put("cve", v.path("VulnerabilityID").asText());
+                        evidence.put("installed", v.path("InstalledVersion").asText());
+                        evidence.put("fixed", v.path("FixedVersion").asText(""));
+                        add(findings, "DEPENDENCY-VULN", severity(v.path("Severity").asText()),
+                                "file://" + file.getKey() + "#" + component, "依存する部品に公表済みの脆弱性がある",
+                                evidence);
+                    }
+                }
+                // 部品を1つも読めなかったファイルは、調べたことにしない
+                if (packages == 0) {
+                    empty.add(file.getKey());
+                }
+            }
+            CheckResult check = !empty.isEmpty()
+                    ? new CheckResult("DEPENDENCY-VULN", Status.ERROR, "部品を読めないファイル: " + String.join(", ", empty))
+                    : withExcluded(check("DEPENDENCY-VULN", findings), excluded);
+            return new EngineResult("deps", version.path("Version").asText(),
+                    version.path("VulnerabilityDB").path("UpdatedAt").asText(null), mode, startedAt, List.of(check),
+                    findings, List.of("deps:" + target), List.of());
+        } catch (IOException e) {
+            return dependencyFailed(target, mode, startedAt, "trivy を実行できません: " + e.getClass().getSimpleName());
+        } finally {
+            delete(work);
+        }
+    }
+
+    public static boolean isSbom(String name) {
+        return name.endsWith(".cdx.json") || name.endsWith(".spdx.json");
+    }
+
+    private static EngineResult dependencyFailed(String target, String mode, String startedAt, String reason) {
+        return new EngineResult("deps", "unknown", null, mode, startedAt,
+                List.of(new CheckResult("DEPENDENCY-VULN", Status.ERROR, reason)), List.of(),
+                List.of("deps:" + target), List.of());
+    }
+
+    private static CheckResult withExcluded(CheckResult check, int excluded) {
+        return excluded == 0 ? check : new CheckResult(check.id(), check.status(),
+                (check.reason() == null ? "" : check.reason() + "、") + "VEX により " + excluded + " 件を除外");
+    }
+
+    private static void delete(Path work) {
+        if (work == null) {
+            return;
+        }
+        try (var paths = Files.walk(work)) {
+            paths.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+        } catch (IOException e) {
+            // 一時フォルダーが残っても、結果は変わらない
         }
     }
 
@@ -91,7 +217,11 @@ public final class Trivy {
         } else {
             eol = new CheckResult("CONTAINER-EOL", Status.PASSED, null);
         }
-        List<CheckResult> checks = List.of(check("CONTAINER-VULN", findings), eol,
+        int excluded = 0;
+        for (JsonNode result : report.get("Results")) {
+            excluded += result.path("ExperimentalModifiedFindings").size();
+        }
+        List<CheckResult> checks = List.of(withExcluded(check("CONTAINER-VULN", findings), excluded), eol,
                 check("CONTAINER-SECRET", findings));
         List<String> subjects = new ArrayList<>();
         for (JsonNode digest : report.path("Metadata").path("RepoDigests")) {

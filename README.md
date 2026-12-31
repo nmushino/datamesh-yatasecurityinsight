@@ -68,7 +68,7 @@ Web、API、データ基盤 (Kafka、Postgres、Iceberg) の弱点を、公開�
 | 製品 | 受け持ち | Yata とのつながり |
 |---|---|---|
 | Trusted Artifact Signer (Sigstore) | 成果物への署名と検証の記録 | 公開鍵を指定して、`cosign` でイメージの署名を確かめる。透明性ログの確認は設定で有効にできます。鍵なし (keyless) の署名と、自前の透明性ログの指定には未対応。製品では未確認 |
-| Trusted Profile Analyzer | SBOM と VEX による部品の分析 | **未連携**。SBOM と VEX は取り込みません |
+| Trusted Profile Analyzer | SBOM と VEX による部品の分析 | **ファイルで連携**。SBOM (CycloneDX、SPDX) と VEX を出力し、登録した SBOM と VEX を診断に使います。API での連携はありません |
 | Advanced Cluster Security (RHACS) | イメージの脆弱性、配備のポリシー、実行時の検知 | イメージの検査結果 (`roxctl`) を取り込む。ポリシーの違反と実行時の検知は取り込みません |
 
 ## データメッシュで調べる範囲
@@ -163,7 +163,8 @@ deploy/dummy.sh up image
 - Connect、Bridge、MirrorMaker の認証、NetworkPolicy、保存データの暗号化、監査ログは調べません。
 - 画面の設定で作れる Kafka の認証方式は、mTLS と SCRAM です。OAuth は手で足します。
 - 対象の設定は、一覧の「編集」で直せます (管理者。サイトと環境は変えられません)。Postgres、Iceberg、MCP、BOLA は検証環境の対象だけです (BOLA は「API の試験」の保存が先に必要です)。
-- `deploy/ci/gate.sh` は、ログインを有効にした環境では、まだ使えません。Tekton のタスクは、クラスタでは未確認です。
+- ログインが有効な環境で `deploy/ci/gate.sh` を使うには、CI 用の Keycloak クライアント (サービスアカウント、`yata-operator`、担当サイト) を作り、Yata の `YATA_OIDC_CI_CLIENTS` にクライアント ID を指定して、`YATA_TOKEN_URL`、`YATA_CLIENT_ID`、`YATA_CLIENT_SECRET` を渡します。Tekton のタスクは、クラスタでは未確認です。
+- 依存関係のファイル (pom.xml、package-lock.json、requirements.txt など) は、対象の画面で登録すると次の診断で調べます。外部には通信しないので、pom.xml の間接の依存は手元の Maven のキャッシュにある分だけです。requirements.txt は書いてある部品だけです。
 - 確かめたのは、手元の練習用の環境です。OpenShift 上の実際の基盤では確かめていません。
 - まだないもの: データカタログ (OpenMetadata) からの権限の取り込み、記録用の画面。
 

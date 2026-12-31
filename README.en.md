@@ -68,7 +68,7 @@ No Red Hat subscription is needed to run it locally. This is where they apply an
 | Product | Responsibility | Connection with Yata |
 |---|---|---|
 | Trusted Artifact Signer (Sigstore) | Signing artifacts and recording verification | Verifies image signatures with `cosign` and a given public key. The transparency log check can be turned on by configuration. Keyless signatures and pointing to your own log are not supported. Not tried with the product |
-| Trusted Profile Analyzer | Component analysis with SBOM and VEX | **Not connected**. SBOM and VEX are not imported |
+| Trusted Profile Analyzer | Component analysis with SBOM and VEX | **Through files**. SBOM (CycloneDX, SPDX) and VEX can be exported, and registered SBOM and VEX files are used in scans. No API connection |
 | Advanced Cluster Security (RHACS) | Image vulnerabilities, deployment policies, runtime detection | Imports image scan results (`roxctl`). Policy violations and runtime detection are not imported |
 
 ## What is checked in a data mesh
@@ -163,7 +163,8 @@ The first screen is the Dashboard.
 - Authentication of Connect, Bridge and MirrorMaker, NetworkPolicy, encryption at rest and audit logs are not checked.
 - The settings screen creates Kafka configurations for mTLS and SCRAM. Add OAuth by hand.
 - Target settings can be changed with "Edit" in the list (administrators; site and environment cannot be changed). Postgres, Iceberg, MCP and BOLA are for verification targets only (save the "API test" first for BOLA).
-- `deploy/ci/gate.sh` does not work yet where sign-in is enabled. The Tekton task has not been tried on a cluster.
+- To use `deploy/ci/gate.sh` where sign-in is enabled, create a Keycloak client for CI (service account with `yata-operator` and assigned sites), set its ID in Yata's `YATA_OIDC_CI_CLIENTS`, and pass `YATA_TOKEN_URL`, `YATA_CLIENT_ID` and `YATA_CLIENT_SECRET`. The Tekton task has not been tried on a cluster.
+- Dependency files (pom.xml, package-lock.json, requirements.txt and so on) registered on a target page are checked in the next scan. Nothing is fetched from outside, so indirect dependencies of pom.xml are limited to what the local Maven cache holds; for requirements.txt only listed packages are checked.
 - Verified only against local practice environments, not against real platforms on OpenShift.
 - Not yet available: importing permissions from a data catalog (OpenMetadata), a recording screen.
 

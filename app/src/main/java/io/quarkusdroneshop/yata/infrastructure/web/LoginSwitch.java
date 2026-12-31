@@ -34,6 +34,19 @@ public class LoginSwitch implements HttpSecurityPolicy {
     @ConfigProperty(name = "quarkus.http.proxy.proxy-address-forwarding")
     boolean behindProxy;
 
+    @ConfigProperty(name = "yata.oidc.ci-clients")
+    java.util.Optional<java.util.List<String>> ciClients;
+
+    /** Bearer トークンは、決めた CI のクライアントのものだけを受け付ける。 */
+    private boolean clientAllowed(RoutingContext request, SecurityIdentity identity) {
+        String header = request.request().getHeader("Authorization");
+        if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return true;
+        }
+        return identity.getPrincipal() instanceof org.eclipse.microprofile.jwt.JsonWebToken token
+                && ciClients.orElse(java.util.List.of()).contains(String.valueOf((Object) token.getClaim("azp")));
+    }
+
     LoginSwitch(Db db) {
         this.db = db;
     }
@@ -79,6 +92,7 @@ public class LoginSwitch implements HttpSecurityPolicy {
                 : context.runBlocking(request, identity, (r, i) -> off(r) ? CheckResult.PERMIT : CheckResult.DENY)
                         .map(CheckResult::isPermitted);
         return bypass.flatMap(yes -> yes ? CheckResult.permit()
-                : identity.map(i -> ROLES.stream().anyMatch(i::hasRole) ? CheckResult.PERMIT : CheckResult.DENY));
+                : identity.map(i -> ROLES.stream().anyMatch(i::hasRole) && clientAllowed(request, i)
+                        ? CheckResult.PERMIT : CheckResult.DENY));
     }
 }

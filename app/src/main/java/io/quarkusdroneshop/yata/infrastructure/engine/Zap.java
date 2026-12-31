@@ -95,6 +95,27 @@ public final class Zap {
     private final String mode;
     private final UnaryOperator<String> env;
 
+    /** 同じ PC の別の Yata のコンテナを消さないように、名前にどの DB の Yata かを入れる。 */
+    private String owner = "local";
+
+    public Zap owner(String value) {
+        this.owner = value;
+        return this;
+    }
+
+    /** 前の起動で残ったコンテナを消す。診断の途中で再起動すると残り、次の診断が失敗する。 */
+    public static void removeLeftovers(String runner, String owner) throws IOException {
+        if (!runner.endsWith("podman") && !runner.endsWith("docker")) {
+            return;
+        }
+        var list = Commands.run(List.of(runner, "ps", "-aq", "--filter", "name=^yata-zap-" + owner + "-"));
+        for (String id : list.stdout().split("\\s+")) {
+            if (!id.isBlank()) {
+                Commands.run(List.of(runner, "rm", "-f", id));
+            }
+        }
+    }
+
     public Zap(String runner, String image, String network, String mode, UnaryOperator<String> env) {
         this.runner = runner;
         this.image = image;
@@ -169,7 +190,7 @@ public final class Zap {
                 command.addAll(List.of("-v", file + ":/zap/plugin/" + file.getFileName() + ":ro"));
             }
             // 中止した場合に、このコンテナだけを消せるように名前を付ける
-            String name = "yata-zap-" + UUID.randomUUID();
+            String name = "yata-zap-" + owner + "-" + UUID.randomUUID();
             command.addAll(List.of("--name", name, "-v", shared + ":/zap/wrk:rw", image, "zap.sh", "-cmd", "-silent", "-host",
                     "127.0.0.1", "-port", "18090",
                     // 認証の失敗が多いと判断して、診断の途中で終了する機能を止める。ログインは Yata 側で確かめる

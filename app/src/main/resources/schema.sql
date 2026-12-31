@@ -129,3 +129,17 @@ ALTER TABLE job ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'all';
 ALTER TABLE run ADD COLUMN IF NOT EXISTS carried jsonb;
 -- 巡回だけの回の中身。画面のパスと割合だけ
 ALTER TABLE job ADD COLUMN IF NOT EXISTS crawl jsonb;
+-- AI の評価。指摘ごと (全体は空文字) に、最後の1回を残す
+CREATE TABLE IF NOT EXISTS advice (
+  run_id      bigint NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+  fingerprint text   NOT NULL,
+  value       jsonb  NOT NULL,
+  PRIMARY KEY (run_id, fingerprint)
+);
+-- 診断した時のイメージの SBOM
+CREATE TABLE IF NOT EXISTS sbom (
+  run_id bigint NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+  format text   NOT NULL,
+  value  text   NOT NULL,
+  PRIMARY KEY (run_id, format)
+);

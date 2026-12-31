@@ -57,6 +57,20 @@ public class Engines {
     String filesDir;
     @ConfigProperty(name = "yata.kafka.classpath")
     String kafkaClasspath;
+    @ConfigProperty(name = "quarkus.datasource.jdbc.url")
+    String databaseUrl;
+
+    private String owner() {
+        return Integer.toHexString(databaseUrl.hashCode());
+    }
+
+    public void removeLeftovers() {
+        try {
+            Zap.removeLeftovers(runner, owner());
+        } catch (IOException e) {
+            org.jboss.logging.Logger.getLogger(Engines.class).warn("残ったコンテナを消せませんでした", e);
+        }
+    }
 
     /**
      * @param config 対象の設定。web、image、kafka のうち、あるものを実行する
@@ -65,12 +79,12 @@ public class Engines {
      */
     public List<EngineResult> run(String target, JsonNode config, String token, String approvedBy,
                                   Consumer<String> stage, BiConsumer<String, byte[]> shots,
-                                  BooleanSupplier stop) throws IOException {
+                                  BooleanSupplier stop, BiConsumer<String, String> sbom) throws IOException {
         List<EngineResult> results = new ArrayList<>();
         JsonNode web = config.get("web");
         if (web != null) {
             results.add(new Zap(runner, zapImage, network.orElse(null), mode, System::getenv)
-                    .addons(new io.quarkusdroneshop.yata.infrastructure.engine.ZapAddons(addonsDir.orElse(""),
+                    .owner(owner()).addons(new io.quarkusdroneshop.yata.infrastructure.engine.ZapAddons(addonsDir.orElse(""),
                             versionsUrl.orElse(""), releaseUrl.orElse("")))
                     .scan(target, web(web, token, approvedBy), stage,
                             web.path("screenshots").asBoolean() ? shots : null));
@@ -128,7 +142,14 @@ public class Engines {
         if (image != null) {
             stage.accept("部品の検査");
             String ref = image.path("ref").asText();
-            results.add(Trivy.scan(trivy, offline, target, ref, null, mode));
+            Path vex = vex(config);
+            try {
+                results.add(Trivy.scan(trivy, offline, target, ref, null, mode, vex, sbom));
+            } finally {
+                if (vex != null) {
+                    java.nio.file.Files.deleteIfExists(vex);
+                }
+            }
             if (image.hasNonNull("publicKey")) {
                 stage.accept("署名の確認");
                 results.add(Cosign.verify(cosign, target, ref, file(image.path("publicKey").asText()),
@@ -148,11 +169,33 @@ public class Engines {
         return results;
     }
 
+    /** 依存関係のファイルを調べる。 */
+    public EngineResult dependencies(String target, java.util.Map<String, String> files, JsonNode config)
+            throws IOException {
+        Path vex = vex(config);
+        try {
+            return Trivy.files(trivy, offline, target, files, vex, mode);
+        } finally {
+            if (vex != null) {
+                java.nio.file.Files.deleteIfExists(vex);
+            }
+        }
+    }
+
+    private static Path vex(JsonNode config) throws IOException {
+        if (!config.has("vex")) {
+            return null;
+        }
+        Path file = java.nio.file.Files.createTempFile("yata-vex", ".json");
+        java.nio.file.Files.writeString(file, config.get("vex").toString());
+        return file;
+    }
+
     /** 画面をたどるだけ。結果は合否にも指摘にも使わない。 */
     public EngineResult crawl(String target, JsonNode config, String token, String approvedBy, Consumer<String> stage)
             throws IOException {
         return new Zap(runner, zapImage, network.orElse(null), mode, System::getenv)
-                .addons(new io.quarkusdroneshop.yata.infrastructure.engine.ZapAddons(addonsDir.orElse(""),
+                .owner(owner()).addons(new io.quarkusdroneshop.yata.infrastructure.engine.ZapAddons(addonsDir.orElse(""),
                         versionsUrl.orElse(""), releaseUrl.orElse("")))
                 .scan(target, web(config.get("web"), token, approvedBy), stage, null);
     }

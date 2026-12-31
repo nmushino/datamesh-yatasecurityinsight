@@ -167,3 +167,13 @@ label.pick input { width: auto; }
 .ops a.button.pill { border-radius: 999px; text-align: center; justify-content: center; }
 .grid label.pick { white-space: normal; }
 .fixnote { font-size: 11px; white-space: nowrap; margin-top: 2px; }
+
+/* 対象の基本の情報 */
+.facts { display: flex; flex-wrap: wrap; gap: 16px 40px; margin: 0; }
+.facts dt { font-size: 12px; opacity: .65; margin-bottom: 6px; }
+.facts dd { margin: 0; }
+.pill { display: inline-block; padding: 3px 14px; border-radius: 999px; border: 1px solid currentColor; font-weight: 700; }
+.pill.info { color: #2a54a8; background: rgba(42, 84, 168, .08); }
+.pill.ok { color: #1a7f4b; background: rgba(26, 127, 75, .08); }
+.pill.warn { color: #8a5a00; background: rgba(138, 90, 0, .08); }
+.pill.bad { color: #a02a22; background: rgba(160, 42, 34, .08); }

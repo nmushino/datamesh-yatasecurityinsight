@@ -71,6 +71,7 @@ public class JobRunner {
 
     public void start() {
         db.schema();
+        engines.removeLeftovers();
         // 前の起動の途中で終わった実行は、失敗にする
         db.update("UPDATE job SET status = 'FAILED', message = '再起動で中断しました', finished_at = now() "
                 + "WHERE status = 'RUNNING'");
@@ -153,6 +154,11 @@ public class JobRunner {
                     ((ObjectNode) config.path("mcp")).set("pins", Db.JSON.readTree((String) pins.get("value")));
                 }
             }
+            // 登録した VEX は、部品と依存関係の検査に使う
+            Map<String, Object> vex = db.first("SELECT value FROM setting WHERE key = ?", "vex:" + target);
+            if (vex != null) {
+                ((ObjectNode) config).set("vex", Db.JSON.readTree((String) vex.get("value")));
+            }
             // 部品の検査だけの回は、ほかの確認の結果を前の回から持ち越す
             List<EngineResult> carried = List.of();
             JsonNode scanned = config;
@@ -168,10 +174,14 @@ public class JobRunner {
                             new com.fasterxml.jackson.core.type.TypeReference<List<EngineResult>>() {}), configured);
                     ObjectNode only = Db.JSON.createObjectNode();
                     only.set("image", config.get("image"));
+                    if (config.has("vex")) {
+                        only.set("vex", config.get("vex"));
+                    }
                     scanned = only;
                 }
             }
             Map<String, byte[]> shots = new LinkedHashMap<>();
+            Map<String, String> sboms = new LinkedHashMap<>();
             List<EngineResult> results = engines.run(target, scanned, (String) row.get("ownership_token"),
                     (String) row.get("approved_by"), stage -> {
                         // 「! 」で始まる行は、通知にも出す。同じ文は一度だけ
@@ -187,7 +197,7 @@ public class JobRunner {
                     },
                     // 検証環境でなければ撮らない
                     "検証".equals(row.get("environment")) ? (path, png) -> shots.putIfAbsent(path, png) : null,
-                    db::stopped);
+                    db::stopped, sboms::put);
             // 取り込んだ外部の検査の結果も、判定に入れる
             List<EngineResult> all = new ArrayList<>(results);
             boolean os = false;
@@ -199,6 +209,17 @@ public class JobRunner {
                     os |= kind.equals("openscap");
                 }
             }
+            Map<String, Object> deps = db.first("SELECT value FROM setting WHERE key = ?", "deps:" + target);
+            if (deps != null) {
+                progress(id, "依存関係のファイルの検査");
+                Map<String, String> files = Db.JSON.readValue((String) deps.get("value"),
+                        new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, String>>() {});
+                all.add(engines.dependencies(target, files, config));
+            }
+            // 今回調べた分は、前の回から持ち越さない
+            Set<String> fresh = new HashSet<>();
+            all.forEach(r -> fresh.add(r.engine()));
+            carried = carried.stream().filter(r -> !fresh.contains(r.engine())).toList();
             if (db.stopped()) {
                 finish(id, "STOPPED", "緊急停止しました", null);
                 return;
@@ -227,6 +248,8 @@ public class JobRunner {
             }
             shots.forEach((path, png) -> db.update("INSERT INTO screenshot (run_id, path, png) VALUES (?, ?, ?)",
                     evaluation.run(), path, png));
+            sboms.forEach((format, value) -> db.update("INSERT INTO sbom (run_id, format, value) VALUES (?, ?, ?)",
+                    evaluation.run(), format, value));
             finish(id, "DONE", null, evaluation.run());
             notifyOf(target, evaluation, before, all);
             notifyWidened(target, evaluation.run(), reachBefore, all);

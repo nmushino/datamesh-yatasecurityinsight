@@ -95,7 +95,7 @@ public class DummyApi {
         db.update("TRUNCATE screenshot, job, schedule, fix_notice, finding, exclusion, notification, run, target");
         db.update("DELETE FROM setting WHERE key IN ('datapaths', 'detection') OR key LIKE 'apitest:%' "
                 + "OR key LIKE 'authz:%' OR key LIKE 'permissions:%' OR key LIKE 'permdraft:%' "
-                + "OR key LIKE 'mcppin:%' OR key LIKE 'import:%' OR key LIKE 'kafkaexpect:%' OR key LIKE 'approvalrequired:%' OR key LIKE 'configpending:%' OR key LIKE 'confighistory:%' OR key LIKE 'crawl:%'");
+                + "OR key LIKE 'mcppin:%' OR key LIKE 'import:%' OR key LIKE 'kafkaexpect:%' OR key LIKE 'approvalrequired:%' OR key LIKE 'configpending:%' OR key LIKE 'confighistory:%' OR key LIKE 'crawl:%' OR key LIKE 'deps:%' OR key LIKE 'vex:%'");
         db.audit(caller.name(), "初期化", null, null);
     }
 
