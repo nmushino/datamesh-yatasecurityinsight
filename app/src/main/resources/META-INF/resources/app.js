@@ -66,12 +66,13 @@ const PATHS = {
   check: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.500l2.800 2.800L16.500 9.500',
   pen: 'M4 20h4L19 9l-4-4L4 16v4zM13.500 6.500l4 4' };
 // 設定の表示。管理者は JSON のまま直せる。確かめるのはサーバー (画面で編集する場合と同じ)
-function configJson(t, me) {
+function configJson(t, me, before, after) {
   const root = h('div', { class: 'config-json' });
   const show = (...children) => { root.replaceChildren(...children.filter(Boolean)); translate(root); };
   const text = JSON.stringify(t.config, null, 2);
   const view = () => show(h('pre', {}, text),
-    me.admin && h('div', { class: 'actions' }, h('button', { type: 'button', onclick: edit }, 'JSON を直接編集')));
+    h('div', { class: 'actions' }, [before, me.admin && h('button', { type: 'button', onclick: edit }, 'JSON を直接編集'), after]
+      .filter(Boolean)));
   const edit = () => {
     const box = h('textarea', { rows: Math.min(30, text.split('\n').length + 2), spellcheck: 'false', 'aria-label': translated('設定') }, text);
     show(box, h('p', { class: 'muted' }, '項目を消すと、その診断の設定を外します。秘密の値は書かず、環境変数の名前を書きます。'),
@@ -523,14 +524,13 @@ const pages = {
         button('承認して使う', () => api(`/admin/targets/${t.name}/holds`, 'POST'), 'primary'),
         button('申請を取り下げる', () => api(`/admin/targets/${t.name}/holds`, 'DELETE'), 'danger'))),
     me.admin && t.environment === '検証' && t.status === 'ACTIVE' && t.config && t.config.kafka && await KafkaExpectation(t.name),
-    t.config && card('設定', configJson(t, me),
-      h('div', { class: 'actions' },
-        me.admin && t.environment === '検証' && h('a', { class: 'button', href: '#settings/' + t.name }, '設定を編集する'),
-        // 巡回だけを実行して、画面の一覧を新しくする。指摘と合否は変えない
-        t.config.web && t.status === 'ACTIVE' && (me.admin || me.operator) && button('画面を取り直す', async () => {
-          await api(`/targets/${t.name}/jobs?scope=crawl`, 'POST');
-          location.hash = '#progress';
-        }))),
+    t.config && card('設定', configJson(t, me,
+      me.admin && t.environment === '検証' && h('a', { class: 'button', href: '#settings/' + t.name }, '設定を編集する'),
+      // 巡回だけを実行して、画面の一覧を新しくする。指摘と合否は変えない
+      t.config.web && t.status === 'ACTIVE' && (me.admin || me.operator) && button('画面を取り直す', async () => {
+        await api(`/targets/${t.name}/jobs?scope=crawl`, 'POST');
+        location.hash = '#progress';
+      }))),
     t.ownership_token && (t.config.web || t.config.mcp || t.config.postgres || t.config.iceberg) && card('所有の確認',
       (t.config.web || t.config.mcp) && h('p', {}, '対象の /.well-known/yata-scan-allowed に、次の値を置きます。'),
       t.config.postgres && h('p', {}, 'Postgres は、データベースの説明 (COMMENT ON DATABASE) に次の値を置きます。'),
