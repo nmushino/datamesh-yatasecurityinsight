@@ -160,7 +160,10 @@ class Handler(BaseHTTPRequestHandler):
                                + ("" if BAD else f'<input type="hidden" name="csrf_token" value="{secrets.token_hex(16)}">')
                                + '<button>削除する</button></form>')
         if path == "/profile":
-            return self.member("利用者", "<p>支払い: %s</p>" % ("4111 1111 1111 1111" if BAD else "**** 1111"))
+            # 架空の値。悪い方は、日本の個人情報をそのまま出す
+            personal = ("<p>氏名: 見本 太郎</p><p>住所: 東京都架空区見本町1丁目2番3号</p><p>マイナンバー: 1234 5678 9018</p>"
+                        if BAD else "<p>氏名: 見* 太*</p><p>マイナンバー: ************</p>")
+            return self.member("利用者", "<p>支払い: %s</p>" % ("4111 1111 1111 1111" if BAD else "**** 1111") + personal)
         if path == "/settings":
             return self.member("設定", "<p>通知の設定</p><button onclick=\"fetch('/settings/reset', {method: 'POST'})\">初期化</button>"
                                if BAD else "<p>通知の設定</p>")

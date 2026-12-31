@@ -3,6 +3,7 @@ package io.quarkusdroneshop.yata.infrastructure.engine;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkusdroneshop.yata.domain.coverage.Screens;
+import io.quarkusdroneshop.yata.domain.pii.JapanesePii;
 import io.quarkusdroneshop.yata.model.CheckResult;
 import io.quarkusdroneshop.yata.model.Coverage;
 import io.quarkusdroneshop.yata.model.EngineResult;
@@ -420,6 +421,8 @@ public final class Zap {
         List<String> linked = new ArrayList<>();
         List<String[]> edges = new ArrayList<>();
         boolean loggedIn = false;
+        // 日本の個人情報らしい値。画面ごとに、種類と件数だけを持つ
+        Map<String, Finding> personal = new LinkedHashMap<>();
         // 認可サーバーへ送るだけの入口 (/login など) は画面ではない
         Set<String> entrances = entrances(base, loginPath, har);
         // ZAP は転送をたどった先の応答を、元のアドレスの記録にすることがある。別のサイトのログイン画面は、対象の結果にしない
@@ -466,6 +469,14 @@ public final class Zap {
             if (!isAsset(url.getPath()) && !(state != Screens.State.SEEN && entrances.contains(url.getPath()))) {
                 visits.add(new Screens.Visit(url.getPath(), state));
             }
+            if (status / 100 == 2 && (type.startsWith("text/") || type.startsWith("application/json"))) {
+                for (JapanesePii.Hit hit : JapanesePii.find(body)) {
+                    Finding f = Finding.of(ENGINE, "WEB-PII", hit.severity(), "web://" + Screens.normalize(url.getPath()),
+                            "応答に日本の個人情報らしい値がある (" + hit.kind() + ")",
+                            Map.of("component", "jp " + hit.kind(), "count", hit.count()));
+                    personal.putIfAbsent(f.fingerprint(), f);
+                }
+            }
             if (page) {
                 loggedIn |= c.login() != null && body.contains(c.login().loggedInText());
                 Matcher m = HREF.matcher(body);
@@ -503,7 +514,7 @@ public final class Zap {
             edges.add(new String[] {link.path(0).asText(), link.path(1).asText()});
         }
 
-        Map<String, Finding> findings = new LinkedHashMap<>();
+        Map<String, Finding> findings = new LinkedHashMap<>(personal);
         for (JsonNode site : report.path("site")) {
             for (JsonNode alert : site.path("alerts")) {
                 int risk = alert.path("riskcode").asInt();
