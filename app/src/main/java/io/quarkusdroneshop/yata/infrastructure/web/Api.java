@@ -212,6 +212,30 @@ public class Api {
                 + "ORDER BY j.id DESC LIMIT 100").stream().filter(j -> a.sees((String) j.get("site"))).toList();
     }
 
+    /** 巡回だけの回の中身。 */
+    @GET
+    @Path("/jobs/{id}/crawl")
+    public Map<String, Object> crawl(@PathParam("id") long id) {
+        Access a = caller.access();
+        Map<String, Object> job = db.first("SELECT j.target, j.finished_at, j.message, j.crawl::text AS crawl, t.site "
+                + "FROM job j JOIN target t ON t.name = j.target WHERE j.id = ? AND j.scope = 'crawl'", id);
+        if (job == null || !a.sees((String) job.get("site"))) {
+            throw new NotFoundException();
+        }
+        Map<String, Object> out = new java.util.LinkedHashMap<>(job);
+        out.put("crawl", job.get("crawl") == null ? null : Db.JSON.convertValue(Db.tree(readJson(job.get("crawl"))),
+                Map.class));
+        return out;
+    }
+
+    private static JsonNode readJson(Object text) {
+        try {
+            return Db.JSON.readTree((String) text);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** 結果が残らなかった依頼 (失敗、中止) を一覧から消す。結果のある診断は消せない。操作の記録は残る。 */
     @DELETE
     @Path("/jobs/{id}")
@@ -222,10 +246,10 @@ public class Api {
         }
         String target = (String) job.get("target");
         caller.operated(target);
-        if (db.update("DELETE FROM job WHERE id = ? AND status IN ('FAILED', 'STOPPED') AND run_id IS NULL", id) == 0) {
-            throw new BadRequestException("削除できるのは、結果のない失敗と中止だけです");
+        if (db.update("DELETE FROM job WHERE id = ? AND status IN ('FAILED', 'STOPPED', 'DONE') AND run_id IS NULL", id) == 0) {
+            throw new BadRequestException("削除できるのは、診断の結果がない回だけです");
         }
-        db.audit(caller.name(), "失敗した診断の削除", target, (String) job.get("message"));
+        db.audit(caller.name(), "結果のない診断の削除", target, (String) job.get("message"));
     }
 
     @GET

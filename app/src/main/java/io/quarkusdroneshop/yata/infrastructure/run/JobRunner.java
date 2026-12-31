@@ -301,6 +301,14 @@ public class JobRunner {
         result.scope().forEach(next.putArray("screens")::add);
         db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 "crawl:" + target, next.toString());
+        ObjectNode detail = Db.JSON.createObjectNode().put("percent", crawl.percent())
+                .put("examined", result.coverage().examined()).put("total", result.coverage().total());
+        result.scope().forEach(detail.putArray("screens")::add);
+        Crawl.only(result.scope(), before).forEach(detail.putArray("added")::add);
+        Crawl.only(before == null ? List.of() : before, before == null ? null : result.scope())
+                .forEach(detail.putArray("removed")::add);
+        result.coverage().missed().forEach(detail.putArray("missed")::add);
+        db.update("UPDATE job SET crawl = ?::jsonb WHERE id = ?", detail.toString(), id);
         finish(id, "DONE", crawl.summary(), null);
         if (crawl.notable()) {
             notify(target, target + ": " + crawl.summary(), null);

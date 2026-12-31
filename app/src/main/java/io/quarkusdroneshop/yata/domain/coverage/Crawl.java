@@ -26,6 +26,11 @@ public record Crawl(int added, int removed, int percent, boolean notable) {
         return new Crawl(added.size(), removed.size(), percent, notable);
     }
 
+    /** now にあって before にない画面。before がなければ空。 */
+    public static List<String> only(List<String> now, List<String> before) {
+        return before == null ? List.of() : now.stream().filter(s -> !before.contains(s)).toList();
+    }
+
     public String summary() {
         return "巡回: 増えた画面 " + added + "、なくなった画面 " + removed + "、調べた画面 " + percent + "%";
     }

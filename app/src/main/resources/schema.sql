@@ -127,3 +127,5 @@ ALTER TABLE schedule ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'all';
 ALTER TABLE job ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'all';
 -- この回で調べ直さず、前の結果を使ったエンジン
 ALTER TABLE run ADD COLUMN IF NOT EXISTS carried jsonb;
+-- 巡回だけの回の中身。画面のパスと割合だけ
+ALTER TABLE job ADD COLUMN IF NOT EXISTS crawl jsonb;

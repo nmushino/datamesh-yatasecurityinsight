@@ -290,7 +290,10 @@ function reportTable(runs, jobs, withTarget = true) {
       const remove = (me.admin || me.operator) && button('削除', async () => {
         if (confirm(translated('この行を削除します。元に戻せません。'))) await api('/jobs/' + j.id, 'DELETE');
       }, 'danger');
-      return { at, cells: [time(at), '-', ...target(j.target), STATUS[j.status], '-',
+      // 巡回だけの回は、指摘はないが中身を開ける
+      const crawl = j.scope === 'crawl' && j.status === 'DONE';
+      return { at, cells: [crawl ? link('#crawl/' + j.id, time(at)) : time(at), crawl ? link('#crawl/' + j.id, '巡回のレポート') : '-',
+        ...target(j.target), STATUS[j.status], '-',
         h('span', { class: 'failed-row' }, h('span', {}, j.message || ''), remove)] };
     }))
     .sort((x, y) => new Date(y.at || 0) - new Date(x.at || 0));
@@ -430,14 +433,10 @@ const pages = {
       await api(`/targets/${t.name}/jobs`, 'POST');
       location.hash = '#progress';
     }, 'primary')),
+    me.admin && card('名前を変える', form([field('新しい名前 (英小文字、数字、-)', 'name', { value: t.name, maxlength: '63' })],
+      '名前を変える', async v => { await api(`/admin/targets/${t.name}/name`, 'PUT', { name: v.name }); location.hash = '#target/' + v.name; })),
     card(null, h('p', {}, `サイト: ${t.site} / 環境: ${t.environment} / 状態: ${STATUS[t.status]}`)),
-    t.environment === '検証' && t.config && t.config.web && (me.admin || me.operator) && card('負荷中の確認',
-      h('p', { class: 'muted' }, '先に Gangi などで負荷を流してから始めます。「API の試験」に保存した API を、決めた時間くり返し参照し、拒否が続くかを確かめます。負荷はここでは作りません。'),
-      form([field('時間 (分、1〜10)', 'minutes', { type: 'number', min: '1', max: '10', value: '3' })], '負荷中の確認を始める',
-        v => api(`/targets/${t.name}/under-load`, 'POST', { minutes: Number(v.minutes) }))),
     me.admin && t.environment === '検証' && t.status === 'ACTIVE' && t.config && t.config.kafka && await KafkaExpectation(t.name),
-    card('監査に出す証跡', h('p', { class: 'muted' }, '権限の表の版と承認者、最新の診断で試した組、判定、除外、修正の連絡をまとめた JSON です。値は含みません。'),
-      h('div', { class: 'actions' }, h('a', { class: 'button', href: `/api/targets/${t.name}/evidence` }, '証跡をダウンロード'))),
     t.config && card('設定', h('pre', {}, JSON.stringify(t.config, null, 2)),
       me.admin && t.environment === '検証' && h('p', {}, link('#settings/' + t.name, '設定を編集する'))),
     t.ownership_token && (t.config.web || t.config.mcp || t.config.postgres || t.config.iceberg) && card('所有の確認',
@@ -458,11 +457,26 @@ const pages = {
       && revocationCard(t),
     t.config.postgres && card('権限の設定', h('p', { class: 'muted' }, '役割ごとに読んでよい表を決めて、診断の期待値にします。'),
       h('p', {}, link('#permissions/' + t.name, '権限の表を開く'))),
-    me.admin && card('対象の名前を変える', form([field('新しい名前 (英小文字、数字、-)', 'name', { value: t.name, maxlength: '63' })],
-      '名前を変える', async v => { await api(`/admin/targets/${t.name}/name`, 'PUT', { name: v.name }); location.hash = '#target/' + v.name; })),
+    t.environment === '検証' && t.config && t.config.web && (me.admin || me.operator) && card('負荷中の確認',
+      h('p', { class: 'muted' }, '先に Gangi などで負荷を流してから始めます。「API の試験」に保存した API を、決めた時間くり返し参照し、拒否が続くかを確かめます。負荷はここでは作りません。'),
+      form([field('時間 (分、1〜10)', 'minutes', { type: 'number', min: '1', max: '10', value: '3' })], '負荷中の確認を始める',
+        v => api(`/targets/${t.name}/under-load`, 'POST', { minutes: Number(v.minutes) }))),
+    card('監査に出す証跡', h('p', { class: 'muted' }, '権限の表の版と承認者、最新の診断で試した組、判定、除外、修正の連絡をまとめた JSON です。値は含みません。'),
+      h('div', { class: 'actions' }, h('a', { class: 'button', href: `/api/targets/${t.name}/evidence` }, '証跡をダウンロード'))),
     card('これまでの結果', reportTable(t.runs, (await api('/jobs')).filter(j => j.target === t.name), false)),
     // 外部の検査の結果は、一番下に置く
     me.admin && await Imports(t.name)];
+  },
+
+  async crawl(id) {
+    const j = await api(`/jobs/${id}/crawl`);
+    const c = j.crawl;
+    const list = (label, rows) => card(label, table(['画面'], (rows || []).map(s => [s.replace(/^screen:/, '')]), 'ありません'));
+    return [title('巡回のレポート', h('a', { class: 'button', href: '#target/' + j.target }, '対象へ戻る')),
+      card(null, h('p', {}, `${j.target} ${time(j.finished_at)}`), h('p', {}, j.message || ''),
+        h('p', { class: 'muted' }, '巡回は画面をたどるだけで、指摘も合否も出しません。')),
+      ...(c ? [list('増えた画面', c.added), list('なくなった画面', c.removed), list('調べた画面の一覧', c.screens),
+        list('調べられなかった画面', c.missed)] : [card(null, h('p', {}, 'この回の画面の一覧は、記録していません。'))])];
   },
 
   async progress() {
