@@ -5,7 +5,7 @@ const testTabs = tab => h('div', { class: 'tabs' }, [['authz', '権限の比較'
   h('a', { href: '#tests/' + k, class: k === tab ? 'on' : null, 'aria-current': k === tab ? 'page' : null }, t)));
 
 pages.dashboard = async () => {
-  const [targets, runs, parts] = await Promise.all([api('/targets'), api('/runs'), api('/components')]);
+  const [targets, runs, parts, packages] = await Promise.all([api('/targets'), api('/runs'), api('/components'), api('/libraries')]);
   const latest = targets.filter(t => t.counts);
   const total = level => latest.reduce((n, t) => n + t.counts[level], 0);
   const tile = (label, value, cls) => h('span', { class: cls }, label, h('b', {}, value));
@@ -78,6 +78,11 @@ pages.dashboard = async () => {
     const [cls, arrow, word] = now > base * 1.1 ? ['up', '↗', '増加'] : now < base * 0.9 ? ['down', '↘', '減少'] : ['flat', '→', '維持'];
     return h('span', { class: 'direction ' + cls }, h('b', { 'aria-hidden': 'true' }, arrow), h('span', {}, word));
   };
+  const libraries = Logic.libraries(packages, parts);
+  const names = list => list.slice(0, 3).join(', ') + (list.length > 3 ? ` +${list.length - 3}` : '');
+  const cves = list => list.length === 0 ? '-' : h('details', {}, h('summary', {}, `${list.length} 件`),
+    h('div', { class: 'cves' }, list.map(id => id.startsWith('CVE-')
+      ? h('a', { href: 'https://nvd.nist.gov/vuln/detail/' + encodeURIComponent(id), target: '_blank', rel: 'noopener noreferrer' }, id) : h('span', {}, id))));
   return [title('ダッシュボード'),
     card('最新の診断の合計', h('div', { class: 'counts' }, tile('対象', targets.length), tile('高', total('HIGH'), total('HIGH') ? 'nHIGH' : null),
       tile('中', total('MEDIUM'), total('MEDIUM') ? 'nMEDIUM' : null), tile('低', total('LOW')),
@@ -85,7 +90,12 @@ pages.dashboard = async () => {
     overview,
     card('対象ごと', table(['対象', '最後の判定', '指摘', 'セキュリティリスクの推移 (直近15回)', '最近の傾向'], [...latest].sort((a, b) =>
       new Date(b.evaluated_at) - new Date(a.evaluated_at)).map(t => [link('#target/' + t.name, t.name),
-      link('#runs/' + t.run_id, verdictBadge(t.outcome)), counts(t.counts), trend(t.name), direction(t.name)]), '診断の結果がまだありません'))];
+      link('#runs/' + t.run_id, verdictBadge(t.outcome)), counts(t.counts), trend(t.name), direction(t.name)]), '診断の結果がまだありません')),
+    card('共通ライブラリ (使っている対象が多い順)', table(['ライブラリ', 'バージョン', '使っている対象', 'CVE', 'うち高'],
+      libraries.slice(0, 20).map(l => [l.name, names(l.versions) || '-', h('span', { title: l.targets.join(', ') },
+        `${l.targets.length}: ${names(l.targets)}`), cves(l.cves), l.high ? h('strong', { class: 'high' }, l.high) : '0']),
+      '部品の一覧がまだありません'),
+    libraries.length > 20 && h('p', { class: 'muted' }, `ほかに ${libraries.length - 20} 件`))];
 };
 
 const testPages = {

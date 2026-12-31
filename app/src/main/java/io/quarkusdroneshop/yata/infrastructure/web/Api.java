@@ -691,6 +691,19 @@ public class Api {
                 .stream().filter(c -> a.sees((String) c.get("site"))).toList();
     }
 
+    /** 対象ごとの、最後に作った部品の一覧 (SBOM) にあるライブラリ。 */
+    @GET
+    @Path("/libraries")
+    public List<Map<String, Object>> libraries() {
+        Access a = caller.access();
+        return db.query("SELECT b.target, t.site, c->>'name' AS name, c->>'group' AS grp, c->>'version' AS version, "
+                + "c->>'purl' AS purl FROM (SELECT DISTINCT ON (r.target) r.target, s.value FROM sbom s "
+                + "JOIN run r ON r.id = s.run_id WHERE s.format = 'cyclonedx' ORDER BY r.target, r.id DESC) b "
+                + "JOIN target t ON t.name = b.target, jsonb_array_elements(b.value::jsonb->'components') c "
+                + "WHERE c->>'type' = 'library'")
+                .stream().filter(c -> a.sees((String) c.get("site"))).toList();
+    }
+
     /** 影響シミュレーションの入力値。全体で1つを保存し、ログインした人が読める。 */
     @GET
     @Path("/loss")

@@ -95,3 +95,12 @@ test('影響シミュレーション: 規模を切り替えて戻しても、入
   assert.deepStrictEqual(state.values.resp.v, [1, 2, 3]);
   assert.strictEqual(state.values.resp.who, '担当A');
 });
+
+test('共通ライブラリは、使っている対象が多い順に並び、CVE を重ねて数えない', () => {
+  const list = Logic.libraries([{ target: 'a', name: 'core', grp: 'org.x', version: '1', purl: 'pkg:maven/org.x/core@1' },
+    { target: 'b', name: 'zlib', version: '2' }], [
+    { target: 'b', component: 'org.x:core', cve: 'CVE-1', severity: 'HIGH', installed: '1' },
+    { target: 'a', component: 'org.x:core', cve: 'CVE-1', severity: 'HIGH' }]);
+  assert.deepEqual(list.map(e => [e.name, e.targets, e.cves, e.high]),
+    [['org.x:core', ['a', 'b'], ['CVE-1'], 1], ['zlib', ['b'], [], 0]]);
+});

@@ -141,6 +141,32 @@ const Logic = (() => {
     });
   }
 
-  return { detection, definedApis, recorded, compare, advice, reach, fromHar, kafkaConfig, dataPath, parsePaths };
+  // 共通ライブラリの集計。部品の一覧 (SBOM) と脆弱性の指摘を名前で合わせ、使っている対象が多い順に並べる
+  function libraries(parts, findings) {
+    const map = new Map();
+    const at = name => map.get(name) || map.set(name, { name, targets: new Set(), versions: new Set(), cves: new Set(), high: 0 }).get(name);
+    for (const p of parts) {
+      // Maven は「グループ:名前」、そのほかは「グループ/名前」が、指摘の側の名前と同じになる
+      const name = p.grp ? p.grp + ((p.purl || '').startsWith('pkg:maven/') ? ':' : '/') + p.name : p.name;
+      const e = at(name);
+      e.targets.add(p.target);
+      if (p.version) e.versions.add(p.version);
+    }
+    for (const f of findings) {
+      if (!f.component) continue;
+      const e = at(f.component);
+      e.targets.add(f.target);
+      if (f.installed) e.versions.add(f.installed);
+      if (f.cve && !e.cves.has(f.cve)) {
+        e.cves.add(f.cve);
+        if (f.severity === 'HIGH') e.high++;
+      }
+    }
+    return [...map.values()].map(e => ({ name: e.name, targets: [...e.targets].sort(), versions: [...e.versions].sort(),
+      cves: [...e.cves].sort(), high: e.high }))
+      .sort((a, b) => b.targets.length - a.targets.length || b.high - a.high || b.cves.length - a.cves.length || a.name.localeCompare(b.name));
+  }
+
+  return { libraries, detection, definedApis, recorded, compare, advice, reach, fromHar, kafkaConfig, dataPath, parsePaths };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;
