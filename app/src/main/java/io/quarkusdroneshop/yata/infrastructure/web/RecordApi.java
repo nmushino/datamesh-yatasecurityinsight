@@ -28,7 +28,7 @@ public class RecordApi {
         this.local = local;
     }
 
-    public record Start(String url, String loginUrl) {}
+    public record Start(String url, String loginUrl, String environment) {}
 
     @PUT
     public Map<String, String> start(@PathParam("name") String name, Start body) throws IOException {

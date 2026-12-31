@@ -456,7 +456,8 @@ const pages = {
     const head = {};
     const input = (key, label, attrs) => h('label', {}, label, head[key] = h('input', attrs));
     const parts = Editor.kinds.map(kind => [kind, Editor.section(kind)]);
-    const basic = Editor.basic({});
+    const me = await api('/me');
+    const basic = Editor.basic({}, me.admin && (() => head.environment.value));
     return [title('診断対象登録'),
       card(null, h('fieldset', { class: 'part' }, h('legend', {}, '対象の名前と担当'),
         input('name', '対象の名前 (英小文字、数字、-)'), input('site', '担当するサイト'),

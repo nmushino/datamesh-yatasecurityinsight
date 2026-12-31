@@ -363,20 +363,33 @@ function kafkaSheet(name, definition) {
 }
 
 // ブラウザを開いて操作し、通った画面を「登録する画面」に足す。残るのはメソッドとパスだけ
+// name は対象の名前。登録の前は、選んでいる環境を返す関数
 function recordBox(name, boxes) {
   const root = h('div', { class: 'record' });
-  const path = `/admin/targets/${encodeURIComponent(name)}/record`;
+  const registered = typeof name === 'string';
+  const path = registered ? `/admin/targets/${encodeURIComponent(name)}/record` : '/admin/record';
   const idle = () => show(h('button', { type: 'button', onclick: act(async () => {
-    const started = await api(path, 'PUT', { url: boxes.baseUrl.value.trim(), loginUrl: boxes.pageUrl.value.trim() });
-    recording(started.url);
+    // 押した直後に開かないと、ブラウザに止められる
+    const popup = window.open('', 'yata-record', 'popup,width=1320,height=940');
+    if (!popup) throw new Error('ポップアップが止められました。このサイトのポップアップを許可してください');
+    try {
+      const started = await api(path, 'PUT', { url: boxes.baseUrl.value.trim(), loginUrl: boxes.pageUrl.value.trim(),
+        environment: registered ? undefined : name() });
+      const finish = async () => choose(await api(path, 'POST'));
+      const cancel = async () => { await api(path, 'DELETE'); idle(); };
+      window.yataRecording = { finish, cancel, translated };
+      popup.location = 'record.html#' + encodeURIComponent(started.url);
+      recording(finish, cancel);
+    } catch (e) {
+      popup.close();
+      throw e;
+    }
   }, false) }, translated('ブラウザで記録する')),
     h('span', { class: 'muted' }, translated('「画面の URL」を入れてから押します。入力した値は保存しません。')));
-  const recording = url => show(
-    h('a', { class: 'button primary', href: url, target: '_blank', rel: 'noopener' }, translated('記録用のブラウザを開く')),
-    h('button', { type: 'button', onclick: act(async () => choose(await api(path, 'POST')), false) }, translated('記録を終える')),
-    h('button', { type: 'button', class: 'danger', onclick: act(async () => { await api(path, 'DELETE'); idle(); }, false) },
-      translated('取り消す')),
-    h('span', { class: 'muted' }, translated('開いたブラウザで画面を順に操作してから、「記録を終える」を押します (15分まで)。')));
+  const recording = (finish, cancel) => show(
+    h('button', { type: 'button', onclick: act(finish, false) }, translated('記録を終える')),
+    h('button', { type: 'button', class: 'danger', onclick: act(cancel, false) }, translated('取り消す')),
+    h('span', { class: 'muted' }, translated('開いたウィンドウで画面を順に操作してから、「終了して取り込む」を押します (15分まで)。')));
   const choose = found => {
     // 画面は、GET で開いて表示できたもの。ログアウトと削除らしいパスは、初めから除外にする
     const paths = [...new Set(found.filter(r => r.document && r.method === 'GET' && r.status < 400).map(r => r.path))].sort();
@@ -394,7 +407,7 @@ function recordBox(name, boxes) {
         add(boxes.screens, picks.filter(p => p.use === 'screen').map(p => p.path));
         add(boxes.excludes, picks.filter(p => p.use === 'exclude')
           .map(p => `^${p.path.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}$ 操作の記録から除外`));
-        say(translated('欄に入れました。確かめてから「保存」を押します'));
+        say(translated(registered ? '欄に入れました。確かめてから「保存」を押します' : '欄に入れました。確かめてから「登録する」を押します'));
         idle();
       } }, translated('欄に入れる')));
   };
