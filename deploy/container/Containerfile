@@ -1,5 +1,6 @@
 # Yata 本体のイメージ。先に mvn package を実行し、リポジトリのルートで作る:
 #   podman build -f deploy/container/Containerfile -t yata:dev .
+# quay.io への公開は deploy/push-images.sh <タグ> (mvn package も実行する)。
 # Trivy、cosign、コンテナの実行環境は入れていないので、イメージの部品の検査と画面の診断は動かない。
 # OS の部品が少ない強化イメージ。シェルは入っていない。
 FROM registry.access.redhat.com/hi/openjdk:21-runtime
