@@ -281,6 +281,68 @@ public class Api {
         db.audit(caller.name(), "結果のない診断の削除", target, (String) job.get("message"));
     }
 
+    /**
+     * 選んだ診断の結果と、結果のない回をまとめて消す。管理者だけ。元に戻せない。
+     * 対象ごとの最新の結果は、今の指摘と次の比較の元になるので残す。消す回を指す指摘は、残る次の回に付け替える。
+     */
+    @POST
+    @Path("/runs/delete")
+    public Map<String, Object> deleteRuns(Map<String, Object> body) {
+        caller.admin();
+        List<Long> runs = ids(body.get("runs"));
+        List<Long> jobs = ids(body.get("jobs"));
+        Map<Long, Map<String, Object>> gone = new java.util.TreeMap<>();
+        int kept = 0;
+        for (Long id : runs) {
+            Map<String, Object> run = db.first("SELECT target, mode FROM run WHERE id = ?", id);
+            if (run == null) {
+                continue;
+            }
+            if (db.first("SELECT 1 AS x FROM run WHERE target = ? AND mode = ? AND id > ?", run.get("target"),
+                    run.get("mode"), id) == null) {
+                kept++;
+            } else {
+                gone.put(id, run);
+            }
+        }
+        for (var entry : gone.entrySet()) {
+            long id = entry.getKey();
+            Object target = entry.getValue().get("target");
+            Object mode = entry.getValue().get("mode");
+            long next = db.query("SELECT id FROM run WHERE target = ? AND mode = ? AND id > ? ORDER BY id", target, mode, id)
+                    .stream().map(r -> ((Number) r.get("id")).longValue()).filter(n -> !gone.containsKey(n))
+                    .findFirst().orElseThrow();
+            db.update("UPDATE finding SET first_run = ? WHERE first_run = ?", next, id);
+            db.update("UPDATE finding SET last_run = ? WHERE last_run = ?", next, id);
+            db.update("UPDATE notification SET run_id = NULL WHERE run_id = ?", id);
+            db.update("DELETE FROM job WHERE run_id = ?", id);
+            // SBOM、画面の写真、AI の回答は、一緒に消える
+            db.update("DELETE FROM run WHERE id = ?", id);
+            db.audit(caller.name(), "診断の結果の削除", (String) target, "回 " + id);
+        }
+        int removed = gone.size();
+        for (Long id : jobs) {
+            Map<String, Object> job = db.first("SELECT target FROM job WHERE id = ?", id);
+            if (job != null && db.update("DELETE FROM job WHERE id = ? AND status IN ('FAILED', 'STOPPED', 'DONE') "
+                    + "AND run_id IS NULL", id) > 0) {
+                removed++;
+                db.audit(caller.name(), "結果のない診断の削除", (String) job.get("target"), "依頼 " + id);
+            }
+        }
+        return Map.of("deleted", removed, "kept", kept);
+    }
+
+    private static List<Long> ids(Object value) {
+        if (value == null) {
+            return List.of();
+        }
+        if (!(value instanceof List<?> list) || list.size() > 500
+                || !list.stream().allMatch(v -> v instanceof Number)) {
+            throw new BadRequestException("削除する回の指定が不正です (500件まで)");
+        }
+        return list.stream().map(v -> ((Number) v).longValue()).distinct().toList();
+    }
+
     @GET
     @Path("/runs/{id}")
     public Map<String, Object> result(@PathParam("id") long id) {

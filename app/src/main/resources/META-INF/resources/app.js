@@ -69,6 +69,15 @@ const PATHS = {
 const toggleSwitch = (label, on, change) => h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(!!on),
   onclick: act(() => change(!on), false) }, h('span', { class: 'knob', 'aria-hidden': 'true' }), h('span', {}, label));
 
+// 判定の理由を、直すもの、確かめるもの、補足の順に並べる。色のほかに札の文字でも分ける
+function reasonList(reasons, tone) {
+  const kind = x => /参考扱い|件数に入れていません|まとめて数えています|理由: /.test(x) ? 'note'
+    : /できていません|できません|できなかった|していません/.test(x) || tone === 'unknown' ? 'check' : tone === 'bad' ? 'fix' : 'note';
+  const names = { fix: '要対応', check: '要確認', note: '補足' };
+  return h('ul', { class: 'reasons' }, Object.keys(names).flatMap(k => reasons.filter(x => kind(x) === k)
+    .map(x => h('li', { class: 'r-' + k }, h('span', { class: 'tag' }, names[k]), h('span', {}, x)))));
+}
+
 // 設定の表示。管理者は JSON のまま直せる。確かめるのはサーバー (画面で編集する場合と同じ)
 function configJson(t, me, before, after) {
   const root = h('div', { class: 'config-json' });
@@ -385,7 +394,7 @@ function screenCards(r) {
 function reportTable(runs, jobs, withTarget = true) {
   const target = name => withTarget ? [link('#target/' + name, name)] : [];
   // 結果が残らなかった依頼 (失敗、中止) も、理由と一緒に並べる
-  const rows = runs.map(r => ({ at: r.evaluated_at, cells: [link('#runs/' + r.id, time(r.evaluated_at)),
+  const rows = runs.map(r => ({ at: r.evaluated_at, key: ['runs', r.id], cells: [link('#runs/' + r.id, time(r.evaluated_at)),
     r.name ? link('#runs/' + r.id, r.name) : '-', ...target(r.target), verdictBadge(r.outcome), counts(r.counts), ''] }))
     .concat(jobs.filter(j => !j.run_id && j.status !== 'RUNNING' && j.status !== 'QUEUED').map(j => {
       const at = j.finished_at || j.started_at;
@@ -395,12 +404,59 @@ function reportTable(runs, jobs, withTarget = true) {
       }, 'danger');
       // 巡回だけの回は、指摘はないが中身を開ける
       const crawl = j.scope === 'crawl' && j.status === 'DONE';
-      return { at, cells: [crawl ? link('#crawl/' + j.id, time(at)) : time(at), crawl ? link('#crawl/' + j.id, '巡回のレポート') : '-',
+      return { at, key: ['jobs', j.id], cells: [crawl ? link('#crawl/' + j.id, time(at)) : time(at), crawl ? link('#crawl/' + j.id, '巡回のレポート') : '-',
         ...target(j.target), STATUS[j.status], '-',
         h('span', { class: 'failed-row' }, h('span', {}, j.message || ''), remove)] };
     }))
     .sort((x, y) => new Date(y.at || 0) - new Date(x.at || 0));
-  return table(['日時', '名前', ...(withTarget ? ['対象'] : []), '判定', '指摘', '内容'], rows.map(r => r.cells), '結果がまだありません');
+  const heads = ['日時', '名前', ...(withTarget ? ['対象'] : []), '判定', '指摘', '内容'];
+  if (!me.admin || !rows.length) return table(heads, rows.map(r => r.cells), '結果がまだありません');
+  return selectable(heads, rows);
+}
+// 行を選んで、まとめて削除する。行のクリックか、押したままなぞって選ぶ。リンクとボタンは今までどおり動く
+function selectable(heads, rows) {
+  const picks = rows.map(r => ({ key: r.key, box: h('input', { type: 'checkbox', 'aria-label': translated('この行を選ぶ') }) }));
+  const all = h('input', { type: 'checkbox', 'aria-label': translated('すべて選ぶ') });
+  const count = h('span', { class: 'muted' });
+  const chosen = () => picks.filter(p => p.box.checked);
+  const remove = h('button', { type: 'button', class: 'danger', disabled: true, onclick: act(async () => {
+    const list = chosen();
+    if (!confirm(translated(`選んだ ${list.length} 件を削除します。元に戻せません。対象ごとの最新の結果は残ります。`))) return;
+    const ids = kind => list.filter(p => p.key[0] === kind).map(p => p.key[1]);
+    const done = await api('/runs/delete', 'POST', { runs: ids('runs'), jobs: ids('jobs') });
+    await render();
+    say(translated(`${done.deleted} 件を削除しました。最新の結果 ${done.kept} 件は残しました`));
+  }, false) }, 'まとめて削除');
+  const view = table([all, ...heads], rows.map((r, i) => [picks[i].box, ...r.cells]));
+  const update = () => {
+    const n = chosen().length;
+    remove.disabled = n === 0;
+    count.textContent = translated(`${n} 件を選択`);
+    all.checked = n === picks.length;
+    picks.forEach(p => p.box.closest('tr').classList.toggle('picked', p.box.checked));
+  };
+  // なぞっている間は、最初の行と同じ状態にそろえる
+  let painting = null;
+  picks.forEach(p => {
+    const row = p.box.closest('tr');
+    row.addEventListener('mousedown', e => {
+      if (e.button !== 0 || e.target.closest('a, button, input')) return;
+      e.preventDefault();
+      painting = !p.box.checked;
+      p.box.checked = painting;
+      update();
+      addEventListener('mouseup', () => { painting = null; }, { once: true });
+    });
+    row.addEventListener('mouseenter', e => {
+      if (painting === null || !(e.buttons & 1)) return;
+      p.box.checked = painting;
+      update();
+    });
+    p.box.addEventListener('change', update);
+  });
+  all.addEventListener('change', () => { picks.forEach(p => { p.box.checked = all.checked; }); update(); });
+  update();
+  return h('div', { class: 'selectable' }, h('div', { class: 'actions' }, remove, count), view);
 }
 // 画面キャプチャ (撮る設定の対象だけ。担当者と管理者が見られる)
 async function shotCard(r) {
@@ -662,19 +718,32 @@ const pages = {
     };
     const tone = toneOf(r.outcome);
     const libraries = await libraryCard(r);
-    return [title(r.name || r.target + ' の診断レポート',
+    // レポートの名前は、見出しの横のペンで直す (対象の画面と同じ形)
+    const rename = h('div', { class: 'rename', hidden: true });
+    const editName = () => {
+      const input = h('input', { name: 'v', value: r.name || '', maxlength: '100', 'aria-label': translated('レポートの名前') });
+      rename.replaceChildren(h('form', { onsubmit: act(() => api(`/runs/${r.id}/name`, 'PUT', { name: input.value.trim() })) },
+        h('label', {}, translated('名前 (空にすると元の表示)'), input),
+        h('button', { type: 'submit', class: 'primary' }, translated('保存')),
+        h('button', { type: 'button', onclick: () => { rename.hidden = true; } }, translated('やめる'))));
+      rename.hidden = false;
+      input.focus();
+      input.select();
+    };
+    const pen = r.operates && h('button', { type: 'button', class: 'pen', 'aria-label': translated('名前を変える'),
+      title: translated('名前を変える'), onclick: editName }, icon(PATHS.pen));
+    return [title([r.name || r.target + ' の診断レポート', pen],
         h('a', { class: 'button primary', href: `/api/runs/${r.id}/report.html`, target: '_blank', rel: 'noopener' }, 'レポート (印刷で PDF)'),
         h('a', { class: 'button', href: `/api/runs/${r.id}/report.json` }, 'JSON'),
         h('a', { class: 'button', href: `/api/runs/${r.id}/report.sarif` }, 'SARIF'),
         r.sbom && h('a', { class: 'button', href: `/api/runs/${r.id}/sbom/cyclonedx` }, 'SBOM (CycloneDX)'),
         r.sbom && h('a', { class: 'button', href: `/api/runs/${r.id}/sbom/spdx-json` }, 'SBOM (SPDX)'),
         r.operates && r.findings.some(f => f.finding.evidence.cve) && h('a', { class: 'button', href: `/api/runs/${r.id}/vex` }, 'VEX (OpenVEX)')),
-      r.operates && card('レポートの名前', form([field('名前 (空にすると元の表示)', 'name', { value: r.name, maxlength: '100' })],
-        '名前を付ける', v => api(`/runs/${r.id}/name`, 'PUT', { name: v.name }))),
+      rename,
       r.name && h('p', {}, `対象: ${r.target}`),
       h('p', { class: 'muted' }, `${time(r.evaluated_at)} 判定、ルールの版 ${r.policy_version}` +
         (covered ? `、見つけた${covered.total}画面のうち${covered.examined}画面を調べました` : '')),
-      h('section', { class: 'verdict ' + tone }, h('strong', {}, OUTCOME[r.outcome]), v.reasons.map(x => h('div', {}, x))),
+      h('section', { class: 'verdict ' + tone }, h('strong', {}, OUTCOME[r.outcome]), reasonList(v.reasons, tone)),
       card(null, h('div', { class: 'counts' },
         ['HIGH', 'MEDIUM', 'LOW'].map(s => h('span', { class: v.severityCounts[s] ? 'n' + s : null }, SEVERITY[s], h('b', {}, v.severityCounts[s]))),
         Object.entries(DIFF).map(([k, t]) => h('span', {}, t, h('b', {}, count(k)))))),
