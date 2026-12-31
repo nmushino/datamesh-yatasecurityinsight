@@ -267,3 +267,5 @@ fieldset.part .url-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-sta
 .fold{margin-top:24px;padding-top:16px;border-top:1px solid #e3e8ee}
 /* リンクのサブメニューは下線だけ。切り替えボタンの角丸の背景は付けない */
 .tabs:has(> a){background:none;border-radius:0;padding:0;width:auto}
+.s.mark{display:inline-block;min-width:2.4em;text-align:center;font-size:18px;line-height:1.3}
+.matrix.left th:not(:first-child),.matrix.left td:not(:first-child){text-align:left}.matrix.left td>div{display:flex;align-items:center;gap:10px}.matrix.left td label.pick{margin:0}

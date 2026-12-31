@@ -99,6 +99,10 @@ pages.dashboard = async () => {
       libraries.length > 20 && h('p', { class: 'muted' }, `ほかに ${libraries.length - 20} 件`)))];
 };
 
+// 期待どおりは ○、違えば ×。何が起きたかは、重ねると出る
+const resultMark = (cls, ok, text) => h('span', { class: 's mark ' + cls, role: 'img', title: translated(text),
+  'aria-label': translated(text) }, ok ? '○' : '×');
+
 const testPages = {
   async authz() {
     const targets = (await api('/targets')).filter(t => t.status === 'ACTIVE');
@@ -117,14 +121,14 @@ const testPages = {
       if (r.status === 'error') return h('span', { class: 's NONE' }, '試せません');
       const seen = r.status === 'seen';
       const cls = seen === should ? 'OK' : seen ? 'HIGH' : 'MEDIUM';
-      return h('span', { class: 's ' + cls }, seen === should ? (seen ? '見える (期待どおり)' : '見えない (期待どおり)')
+      return resultMark(cls, seen === should, seen === should ? (seen ? '見える (期待どおり)' : '見えない (期待どおり)')
         : seen ? '見えてはいけないのに見えた' : '見えるはずが見えない');
     };
     const edit = h('textarea', { rows: '12', 'aria-label': '期待する権限 (JSON)' }, JSON.stringify(plan, null, 2));
     return [card('対象', picker, result && h('p', { class: 'muted' }, `最後に試した時刻 ${time(result.at)} (${result.by})`),
         me.admin && h('div', { class: 'actions' }, button('試す (参照だけ)', async () => { await api(`/authz/${name}/run`, 'POST'); }, 'primary'))),
-      card('画面と役割', h('p', { class: 'muted' }, '赤は見えてはいけないのに見えた、オレンジは見えるはずが見えない。記録するのは見えたかどうかだけです。合否と指摘の件数にはまだ入りません。'),
-        h('div', { class: 'matrix' }, table(['画面', ...names], plan.pages.map(p => [p.path, ...names.map(n => cell(p, n))]), '期待する権限がまだありません'))),
+      card('画面と役割', h('p', { class: 'muted' }, '○ は期待どおり、× は期待と違います。赤い × は見えてはいけないのに見えた、オレンジの × は見えるはずが見えない。記録するのは見えたかどうかだけです。合否と指摘の件数にはまだ入りません。'),
+        h('div', { class: 'matrix left' }, table(['画面', ...names], plan.pages.map(p => [p.path, ...names.map(n => cell(p, n))]), '期待する権限がまだありません'))),
       me.admin ? card('期待する権限', h('p', { class: 'muted' }, 'roles の利用者名とパスワードは、YATA_SECRET_ で始まる環境変数の名前で指定します。値は保存しません。検証環境の対象だけで試せます。'),
         edit, h('div', { class: 'actions' }, button('保存する', async () => { await api('/admin/authz/' + name, 'PUT', JSON.parse(edit.value)); }, 'primary'))) : null];
   },
@@ -156,7 +160,7 @@ const testPages = {
       if (!r) return h('span', { class: 'muted' }, should ? '呼べてよい' : '呼べない');
       if (!['seen', 'hidden'].includes(r.status)) return h('span', { class: 's NONE' }, '試せません');
       const ok = (r.status === 'seen') === should;
-      return h('span', { class: 's ' + (ok ? 'OK' : should ? 'MEDIUM' : 'HIGH') },
+      return resultMark(ok ? 'OK' : should ? 'MEDIUM' : 'HIGH', ok,
         ok ? (should ? '呼べる (期待どおり)' : '呼べない (期待どおり)') : should ? '呼べるはずが呼べない' : '呼べてはいけないのに呼べた');
     };
     const KINDS = { cors: ['HIGH', '他のサイトからの読み取りを許可している'], pii: ['MEDIUM', '個人情報らしい値を返す (必要か確かめる)'],
@@ -174,7 +178,7 @@ const testPages = {
     return [card('対象', picker, result && h('p', { class: 'muted' }, `最後に試した時刻 ${time(result.at)} (${result.by})`),
         me.admin && h('div', { class: 'actions' }, button('試す (参照だけ)', async () => { await api(`/apitest/${name}/run`, 'POST'); }, 'primary'))),
       card('API と役割', h('p', { class: 'muted' }, '参照 (GET) だけで呼び、呼べたかどうかを期待と比べます。この対象を「診断」すると同じ試験も行い、指摘と判定に入ります。「試す」の結果は、このタブに出るだけです。'),
-        h('div', { class: 'matrix' }, table(['API', ...names], plan.apis.map(a => [a.path, ...names.map(n => cell(a, n))]), '試験する API がまだありません'))),
+        h('div', { class: 'matrix left' }, table(['API', ...names], plan.apis.map(a => [a.path, ...names.map(n => cell(a, n))]), '試験する API がまだありません'))),
       result && card('応答の弱点', table(['API', '内容', '呼んだ役割'], result.issues.map(i => [i.path,
         h('span', { class: 's ' + KINDS[i.kind][0] }, KINDS[i.kind][1]), i.roles.map(translated).join(', ')]), '弱点は見つかっていません')),
       me.admin ? card('試験する API', h('p', { class: 'muted' }, 'allow には呼べてよい役割の名前を書きます (未ログインも書けます)。利用者名、パスワード、トークンは、YATA_SECRET_ で始まる環境変数の名前で指定します。参照で値が変わる API は入れないでください。「診断」の時の追加の確認は、loginLimit (ログインの失敗の制限)、rateLimit (呼び出しの制限)、logout (ログアウト後のセッション) に書きます。loginLimit には、ロックされてもよい試験用の利用者名を使います。'),
@@ -265,4 +269,4 @@ testPages.impact = async () => {
   return [head, ...rest];
 };
 
-pages.tests = async (tab = 'authz') => [title('試験'), testTabs(tab), ...await (testPages[tab] || testPages.authz)()];
+pages.tests = async (tab = 'authz') => [title('追加診断'), testTabs(tab), ...await (testPages[tab] || testPages.authz)()];
