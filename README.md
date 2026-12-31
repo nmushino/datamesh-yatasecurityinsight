@@ -156,9 +156,25 @@ deploy/dummy.sh up image
 | `kafka` | `dummy-kafka` | 19095 | 試験用の Kafka。全トピックを読める許可がある構成 |
 | `image` | `dummy-image` | 15055 | 試験用のレジストリに置いたイメージ |
 
-- Web の利用者は `yata-scan`、パスワードは `yata-local-only` です。値はすべてダミーだけのものです。
+- Web のダミーのログイン情報は、下の表のとおりです。
 - Kafka は同時に1つの構成です。`deploy/dummy.sh up kafka clean` で直した形にします。ほかに `no-auth`、`dlq`、`admin-open`、`weak-config`、`default-allow` があります。`keytool` を使います。
 - `data` は `openssl`、`image` は Trivy (診断の時) を使います。初回は、コンテナのイメージを取得します。
+
+#### ダミーのログイン情報
+
+手でログインするときや、「ブラウザで記録する」で操作するときに使います。どの値もダミー専用です。
+
+| 対象 | URL | 利用者名 | パスワード | 備考 |
+|---|---|---|---|---|
+| `dummy-bad` | http://localhost:18501 | `yata-scan` | `yata-local-only` | |
+| `dummy-fixed` | http://localhost:18502 | `yata-scan` | `yata-local-only` | |
+| `dummy-spa` | http://localhost:18503 | `yata-scan` | `yata-local-only` | |
+| `dummy-keycloak` | http://localhost:18504 | `yata-scan` | `yata-local-only` | Keycloak (18580) の画面に移ってログインします |
+| `dummy-public` | http://localhost:18505 | なし | なし | ログインはありません |
+| `dummy-totp` | http://localhost:18520 | `yata-scan` | `yata-local-only` | ワンタイムパスワードの種 (Base32): `JBSWY3DPEHPK3PXP` |
+
+- `dummy-bad` と `dummy-fixed` には、権限の比較で使う管理者 `yata-scan-admin` もいます (パスワードは同じ)。
+- 診断の設定では、値でなく環境変数の名前 (`YATA_SECRET_DUMMY_USER`、`YATA_SECRET_DUMMY_PASSWORD`、`YATA_SECRET_DUMMY_TOTP`) を指定します。
 
 ## 使う順番
 

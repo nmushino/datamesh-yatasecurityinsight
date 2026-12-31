@@ -1,5 +1,6 @@
 'use strict';
-// 利用者が操作するブラウザ。残すのはメソッド、パス、状態の番号だけで、入力した値、Cookie、本文は読まず、書き出さない。
+// 利用者が操作するブラウザ。残すのはメソッド、パス、状態の番号と、ログインの欄を埋めるための手掛かり
+// (ログインの画面の URL、ログイン後に出る決まった言葉) だけ。入力した値、Cookie、本文は書き出さない。
 const http = require('node:http');
 const net = require('node:net');
 const fs = require('node:fs');
@@ -11,6 +12,25 @@ const HOSTS = (process.env.ALLOWED_HOSTS || START.hostname).split(',');
 const MAX_MILLIS = 15 * 60 * 1000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const seen = new Map();
+let login = null;
+let password = null; // パスワードの欄が出た画面
+
+// 欄があるかと、決まった言葉だけを見る。欄の値は読まず、言葉の前後 (利用者名など) も持ち出さない
+async function look(page) {
+  const url = new URL(page.url());
+  if (await page.locator('input[type=password]').count()) {
+    password = password || url;
+    return;
+  }
+  if (!password || url.origin !== START.origin) return;
+  const word = await page.evaluate(() =>
+    (document.body?.innerText.match(/ログイン中|ログアウト|サインアウト|log ?out|sign ?out/i) || [''])[0]);
+  if (word) {
+    // 別のサーバーでログインする場合は、始めの画面から移る
+    login = {pageUrl: password.origin === START.origin ? START.origin + password.pathname : START.origin + '/',
+      loggedInText: word};
+  }
+}
 
 // 対象が手元 (localhost) のときは、コンテナの中の localhost から Mac へ中継する
 for (const port of (process.env.FORWARD_PORTS || '').split(',').filter(Boolean)) {
@@ -49,11 +69,12 @@ async function main() {
       {method: request.method(), path: url.pathname, document, status: response.status()});
   });
   context.on('dialog', () => {});
+  context.on('page', page => page.on('load', () => look(page).catch(() => {})));
 
   // 結果はコンテナの中からだけ読める (podman exec)
   http.createServer((req, res) => {
     res.writeHead(200, {'Content-Type': 'application/json'});
-    res.end(JSON.stringify([...seen.values()]));
+    res.end(JSON.stringify({paths: [...seen.values()], login}));
   }).listen(8090, '127.0.0.1');
   (await context.newPage()).goto(START.href).catch(() => {});
   setTimeout(() => process.exit(0), MAX_MILLIS);

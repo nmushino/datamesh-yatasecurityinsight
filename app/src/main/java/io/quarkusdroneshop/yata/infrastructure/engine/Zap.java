@@ -465,6 +465,29 @@ public final class Zap {
         return Map.of("type", type, "parameters", parameters);
     }
 
+    /** 認可サーバーへ送るときに指定した戻り先 (redirect_uri) のパス。 */
+    private static Set<String> callbacks(JsonNode har) {
+        Set<String> found = new HashSet<>();
+        Pattern redirect = Pattern.compile("[?&]redirect_uri=([^&]+)");
+        for (JsonNode entry : har.path("log").path("entries")) {
+            for (JsonNode header : entry.path("response").path("headers")) {
+                Matcher m = redirect.matcher(header.path("value").asText());
+                if (header.path("name").asText().equalsIgnoreCase("location") && m.find()) {
+                    try {
+                        String path = URI.create(java.net.URLDecoder.decode(m.group(1),
+                                java.nio.charset.StandardCharsets.UTF_8)).getPath();
+                        if (path != null && !path.isEmpty()) {
+                            found.add(path);
+                        }
+                    } catch (IllegalArgumentException e) {
+                        // 読めない戻り先は、ふつうの画面として数える
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
     /** ログインの画面の URL から同じサイトの転送をたどり、認可サーバー (別のサイト) へ送るパスを返す。 */
     private static Set<String> entrances(URI base, String loginPath, JsonNode har) {
         Set<String> found = new HashSet<>();
@@ -594,7 +617,14 @@ public final class Zap {
                     screen.path("shown").asBoolean() ? Screens.State.SEEN : Screens.State.REFUSED));
         }
         linked.removeIf(entrances::contains);
-        Coverage coverage = Screens.coverage(visits, linked, c.screens() == null ? List.of() : c.screens(),
+        // ログインの入口と戻り先は、通るだけで中身がない。中身を見られなかったときは、登録してあっても画面に数えない
+        Set<String> passing = new HashSet<>(entrances);
+        passing.addAll(callbacks(har));
+        visits.stream().filter(v -> v.state() == Screens.State.SEEN).forEach(v -> passing.remove(v.path()));
+        visits.removeIf(v -> passing.contains(v.path()));
+        List<String> registered = (c.screens() == null ? List.<String>of() : c.screens()).stream()
+                .filter(p -> !passing.contains(p)).toList();
+        Coverage coverage = Screens.coverage(visits, linked, registered,
                 c.excludes() == null ? List.of() : c.excludes());
 
         for (JsonNode link : opened.path("links")) {

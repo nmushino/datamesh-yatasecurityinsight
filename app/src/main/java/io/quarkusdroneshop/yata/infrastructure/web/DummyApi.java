@@ -134,6 +134,67 @@ public class DummyApi {
         return Optional.empty();
     }
 
+    /** ログインのある Web のダミーを、ログインの設定なしで登録した場合は、ダミー用の設定を入れる。 */
+    void completeLogin(String site, JsonNode config) throws IOException {
+        if (!local() || home.isEmpty() || !(config.path("web") instanceof com.fasterxml.jackson.databind.node.ObjectNode web) || web.has("login")) {
+            return;
+        }
+        var url = java.net.URI.create(web.path("baseUrl").asText(""));
+        var patterns = java.nio.file.Path.of(home.get()).toAbsolutePath().resolve("dummy/patterns.json");
+        if (!("localhost".equals(url.getHost()) || "127.0.0.1".equals(url.getHost())) || !Files.exists(patterns)) {
+            return;
+        }
+        for (JsonNode p : Db.JSON.readTree(Files.readString(patterns))) {
+            if (p.path("port").asInt() == url.getPort() && !"none".equals(p.path("login").asText())) {
+                web.set("login", Db.tree(login(web.path("baseUrl").asText(), p.path("login").asText())));
+            }
+        }
+    }
+
+    /** ダミーの記録なら、ログインの環境変数の名前を足す。ほかの対象の名前は、利用者が指定する。 */
+    io.quarkusdroneshop.yata.infrastructure.run.Recorder.Recording withNames(
+            io.quarkusdroneshop.yata.infrastructure.run.Recorder.Recording found) throws IOException {
+        if (found.login().isEmpty()) {
+            return found;
+        }
+        var url = java.net.URI.create(found.login().get("pageUrl"));
+        var config = Db.tree(Map.of("web", Map.of("baseUrl", url.getScheme() + "://" + url.getAuthority())));
+        completeLogin(SITE, config);
+        var names = config.path("web").path("login");
+        for (String key : List.of("usernameEnv", "passwordEnv", "totpEnv")) {
+            if (names.has(key)) {
+                found.login().put(key, names.path(key).asText());
+            }
+        }
+        return found;
+    }
+
+    /**
+     * 手元の起動で、管理者がダミーの URL の対象を登録や変更する場合は、担当サイトの名前に関係なく、
+     * ダミー専用の名前 (YATA_SECRET_DUMMY_) を使えるようにする。ほかの名前は、これまでどおり割り当てが要る。
+     */
+    void allowDummySecrets(String site, JsonNode config) throws IOException {
+        if (ownerToken(config).isEmpty()) {
+            return;
+        }
+        var used = io.quarkusdroneshop.yata.infrastructure.data.SiteSecrets.names(config);
+        used.removeIf(n -> !n.startsWith("YATA_SECRET_DUMMY_"));
+        var names = secrets.allowed(site);
+        if (names.addAll(used)) {
+            secrets.save(site, names);
+            db.audit(caller.name(), "ダミーの秘密の値の名前を割り当て", null, site);
+        }
+    }
+
+    private static Map<String, Object> login(String url, String kind) {
+        Map<String, Object> login = new LinkedHashMap<>(Map.of("pageUrl", url + "/", "usernameEnv", secret("USER"),
+                "passwordEnv", secret("PASSWORD"), "loggedInText", "ログイン中", "checkPath", "/"));
+        if ("totp".equals(kind)) {
+            login.put("totpEnv", secret("TOTP"));
+        }
+        return login;
+    }
+
     private static String newToken() {
         byte[] random = new byte[24];
         new SecureRandom().nextBytes(random);
@@ -180,13 +241,7 @@ public class DummyApi {
                             "maxMinutes", 3, "screens", List.of(),
                             "excludes", List.of(Map.of("pattern", "/logout", "reason", "ログアウトする"))));
                     if (!"none".equals(p.path("login").asText())) {
-                        Map<String, Object> login = new LinkedHashMap<>(Map.of("pageUrl", url + "/", "usernameEnv",
-                                secret("USER"), "passwordEnv", secret("PASSWORD"), "loggedInText", "ログイン中",
-                                "checkPath", "/"));
-                        if ("totp".equals(p.path("login").asText())) {
-                            login.put("totpEnv", secret("TOTP"));
-                        }
-                        web.put("login", login);
+                        web.put("login", login(url, p.path("login").asText()));
                     }
                     targets.put(p.path("name").asText(), Map.of("web", web));
                 }

@@ -8,12 +8,14 @@ import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import java.io.IOException;
-import java.util.List;
 import java.util.Map;
 
 /** 対象を登録する前の記録。条件は、登録した対象の記録 (RecordApi) と同じ。 */
 @Path("/api/admin/record")
 public class RecordNewApi {
+
+    @jakarta.inject.Inject
+    DummyApi dummy;
 
     private final Caller caller;
     private final Db db;
@@ -42,9 +44,9 @@ public class RecordNewApi {
     }
 
     @POST
-    public List<Map<String, Object>> stop() throws IOException {
+    public Recorder.Recording stop() throws IOException {
         caller.admin();
-        return recorder.stop();
+        return dummy.withNames(recorder.stop());
     }
 
     @DELETE

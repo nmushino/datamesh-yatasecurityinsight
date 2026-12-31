@@ -35,6 +35,9 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 @Consumes(MediaType.APPLICATION_JSON)
 public class AdminApi {
 
+    @jakarta.inject.Inject
+    DummyApi dummy;
+
     public record Stop(boolean stopped) {}
 
     public record Site(String username, String site) {}
@@ -307,7 +310,10 @@ public class AdminApi {
         }
         try {
             Targets.validate(config);
+            dummy.allowDummySecrets((String) target.get("site"), config);
             secrets.check((String) target.get("site"), config);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("ダミーの値を読めません", e);
         } catch (IllegalArgumentException e) {
             throw new BadRequestException(e.getMessage());
         }

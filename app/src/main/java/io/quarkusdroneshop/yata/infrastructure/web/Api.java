@@ -120,7 +120,13 @@ public class Api {
             throw new BadRequestException("環境は「検証」か「本番」です");
         }
         JsonNode config = Db.tree(r.config());
+        if (a.admin()) {
+            dummy.completeLogin(r.site(), config);
+        }
         Targets.validate(config);
+        if (a.admin()) {
+            dummy.allowDummySecrets(r.site(), config);
+        }
         secrets.check(r.site(), config);
         // 能動的な検査は、登録の後に管理者が有効にする
         if (config.path("web") instanceof com.fasterxml.jackson.databind.node.ObjectNode web) {
@@ -229,7 +235,9 @@ public class Api {
                 + "CASE WHEN j.status = 'RUNNING' THEN j.log ELSE '' END AS log, "
                 // 進捗の図の土台にする、同じ対象の前回の画面の一覧
                 + "CASE WHEN j.status IN ('RUNNING', 'QUEUED') THEN (SELECT r.results->0->'coverage'->'screens' "
-                + "FROM run r WHERE r.target = j.target ORDER BY r.id DESC LIMIT 1) END AS previous FROM job j JOIN target t ON t.name = j.target "
+                + "FROM run r WHERE r.target = j.target ORDER BY r.id DESC LIMIT 1) END AS previous, "
+                // 前回がないときは、登録してある画面を始めから並べる
+                + "CASE WHEN j.status IN ('RUNNING', 'QUEUED') THEN t.config->'web'->'screens' END AS registered FROM job j JOIN target t ON t.name = j.target "
                 + "ORDER BY j.id DESC LIMIT 100").stream().filter(j -> a.sees((String) j.get("site"))).toList();
     }
 

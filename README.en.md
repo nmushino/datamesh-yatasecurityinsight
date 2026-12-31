@@ -156,9 +156,25 @@ Dummy targets can also be registered from "Configuration" → "Reset and dummies
 | `kafka` | `dummy-kafka` | 19095 | Test Kafka, with a permission that reads all topics |
 | `image` | `dummy-image` | 15055 | An image in a test registry |
 
-- The web user is `yata-scan` with password `yata-local-only`. All these values are for the dummies only.
+- Sign-in values for the web dummies are in the table below.
 - Kafka runs one variant at a time. `deploy/dummy.sh up kafka clean` gives the fixed one. Others: `no-auth`, `dlq`, `admin-open`, `weak-config`, `default-allow`. Needs `keytool`.
 - `data` uses `openssl`; `image` uses Trivy (at scan time). Container images are downloaded the first time.
+
+#### Sign-in values for the dummies
+
+Use these to sign in by hand or while recording with a browser. All of them are for the dummies only.
+
+| Target | URL | User | Password | Note |
+|---|---|---|---|---|
+| `dummy-bad` | http://localhost:18501 | `yata-scan` | `yata-local-only` | |
+| `dummy-fixed` | http://localhost:18502 | `yata-scan` | `yata-local-only` | |
+| `dummy-spa` | http://localhost:18503 | `yata-scan` | `yata-local-only` | |
+| `dummy-keycloak` | http://localhost:18504 | `yata-scan` | `yata-local-only` | Signs in on the Keycloak page (18580) |
+| `dummy-public` | http://localhost:18505 | none | none | No sign-in |
+| `dummy-totp` | http://localhost:18520 | `yata-scan` | `yata-local-only` | One-time password seed (Base32): `JBSWY3DPEHPK3PXP` |
+
+- `dummy-bad` and `dummy-fixed` also have the administrator `yata-scan-admin` (same password), used to compare permissions.
+- In the scan settings, specify the environment variable names (`YATA_SECRET_DUMMY_USER`, `YATA_SECRET_DUMMY_PASSWORD`, `YATA_SECRET_DUMMY_TOTP`), not the values.
 
 ## Order of use
 

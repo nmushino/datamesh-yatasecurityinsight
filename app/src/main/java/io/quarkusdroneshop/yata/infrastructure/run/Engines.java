@@ -1,5 +1,7 @@
 package io.quarkusdroneshop.yata.infrastructure.run;
 
+import io.quarkusdroneshop.yata.model.Status;
+import io.quarkusdroneshop.yata.model.CheckResult;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.quarkusdroneshop.yata.domain.coverage.Screens;
 import io.quarkusdroneshop.yata.infrastructure.data.Db;
@@ -89,6 +91,13 @@ public class Engines {
                             versionsUrl.orElse(""), releaseUrl.orElse("")))
                     .scan(target, web(web, token, approvedBy), stage,
                             web.path("screenshots").asBoolean() ? shots : null));
+        }
+        if (web != null && !web.has("login") && sentToLogin(web)) {
+            String reason = "ログインが必要な対象ですが、ログインの設定がありません。ログインの画面より先は調べていません";
+            stage.accept("! " + target + ": " + reason);
+            results.add(new EngineResult("login", "1", null, mode,
+                    java.time.OffsetDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString(),
+                    List.of(new CheckResult("WEB-LOGIN", Status.ERROR, reason)), List.of(), List.of(), List.of()));
         }
         if (web != null) {
             stage.accept("使われている技術の解析");
@@ -247,5 +256,22 @@ public class Engines {
                 e.path("reason").asText(), approvedBy)));
         return new Zap.Config(web.path("baseUrl").asText(), token, login, web.path("startPath").asText("/"), screens,
                 excludes, web.path("maxMinutes").asInt(5), web.path("activeScan").asBoolean());
+    }
+
+    /** 始めの画面が、ログインの画面へ移すかどうか。 */
+    private static boolean sentToLogin(JsonNode web) {
+        try {
+            var url = java.net.URI.create(web.path("baseUrl").asText()).resolve(web.path("startPath").asText("/"));
+            var response = java.net.http.HttpClient.newHttpClient().send(java.net.http.HttpRequest.newBuilder(url)
+                    .timeout(java.time.Duration.ofSeconds(10)).build(),
+                    java.net.http.HttpResponse.BodyHandlers.discarding());
+            return response.statusCode() / 100 == 3 && response.headers().firstValue("location")
+                    .map(l -> l.matches("(?i).*(log-?in|sign-?in|/auth).*")).orElse(false);
+        } catch (IOException | IllegalArgumentException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 }

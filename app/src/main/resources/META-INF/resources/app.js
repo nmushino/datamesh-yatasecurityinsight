@@ -275,7 +275,9 @@ function liveScreens(job, lines) {
   const normalize = p => p.replace(/\?.*?(?=#|$)/, '').replace(/\/\d+(?=\/|#|$)/g, '/{id}');
   const touched = lines.map(l => / (?:画面を開きました|GET|POST) (\/\S*)/.exec(l)).filter(Boolean).map(m => normalize(m[1]));
   const previous = typeof job.previous === 'string' ? JSON.parse(job.previous) : job.previous;
-  const known = previous && previous.length ? previous : [];
+  const registered = (typeof job.registered === 'string' ? JSON.parse(job.registered) : job.registered) || [];
+  const known = previous && previous.length ? previous
+    : [...new Set(registered.map(normalize))].map(path => ({ path, next: [] }));
   const paths = new Set(known.map(s => s.path));
   const added = [...new Set(touched)].filter(p => !paths.has(p) && !/\.(js|css|png|jpe?g|gif|svg|ico|woff2?|map|json|xml|txt)$/i.test(p));
   const screens = [...known, ...added.map(path => ({ path, next: [] }))].sort((a, b) => byScreen(a.path, b.path));
@@ -283,16 +285,20 @@ function liveScreens(job, lines) {
   const listed = new Set(screens.map(s => s.path));
   const current = [...touched].reverse().find(p => listed.has(p));
   const done = new Set(touched);
-  const state = path => path === current ? 'now' : done.has(path) ? 'seen' : 'waiting';
+  // すべて別の画面へ移された画面は、中身を見ていない
+  const codes = lines.map(l => / GET (\/\S*) → (\d{3})/.exec(l)).filter(Boolean).map(m => [normalize(m[1]), m[2]]);
+  const turned = new Set(codes.filter(([p]) => !isLogin(p) && codes.every(([q, c]) => q !== p || c.startsWith('3'))).map(([p]) => p));
+  const state = path => path === current ? 'now' : turned.has(path) ? 'missed' : done.has(path) ? 'seen' : 'waiting';
   // 記録の参照元 (どの画面から来たか) も線にする。初めての診断でも、つながりが出る
   const came = lines.map(l => / GET (\/\S*) → \d+ ← (\/\S*)/.exec(l)).filter(Boolean).map(m => [normalize(m[2]), normalize(m[1])]);
   const linked = screens.map(s => ({ ...s,
     next: [...new Set([...s.next, ...came.filter(([from, to]) => from === s.path && to !== from).map(([, to]) => to)])] }));
   const { byPath, roots, children } = screenTree(linked);
-  const label = { now: '調べています', seen: '確認済み', waiting: 'これから' };
-  return h('div', {}, h('h3', {}, `画面 (${screens.filter(s => done.has(s.path)).length} / ${screens.length})`),
-    h('p', { class: 'muted' }, known.length ? '前回の診断の画面をもとにしています。' : '初めての診断のため、見つかった順に足し、たどった元の画面と線で結びます。'),
-    h('div', { class: 'legend' }, ['now', 'seen', 'waiting'].map(k => h('span', { class: 'key ' + k }, label[k]))),
+  const label = { now: '調べています', seen: '確認済み', missed: '別の画面へ移された', waiting: 'これから' };
+  return h('div', {}, h('h3', {}, `画面 (${screens.filter(s => done.has(s.path) && !turned.has(s.path)).length} / ${screens.length})`),
+    h('p', { class: 'muted' }, previous && previous.length ? '前回の診断の画面をもとにしています。'
+      : known.length ? '登録した画面を始めから並べ、たどった元の画面と線で結びます。' : '初めての診断のため、見つかった順に足し、たどった元の画面と線で結びます。'),
+    h('div', { class: 'legend' }, ['now', 'seen', 'missed', 'waiting'].map(k => h('span', { class: 'key ' + k }, label[k]))),
     screenMap(byPath, roots, children, state),
     h('ul', { class: 'livelist' }, screens.map(s => {
       const item = h('li', { class: state(s.path) },
@@ -464,7 +470,7 @@ const pages = {
     const basic = Editor.basic({}, me.admin && (() => head.environment.value));
     return [title('診断対象登録'),
       card(null, h('fieldset', { class: 'part' }, h('legend', {}, '対象の名前と担当'),
-        input('name', '対象の名前 (英小文字、数字、-)'), input('site', '担当するサイト'),
+        input('name', '対象の名前 (英小文字、数字、-)'), input('site', '担当するサイト', { placeholder: '担当の名前 (URL ではありません)' }),
         h('label', {}, '環境', head.environment = h('select', {},
           ['検証', '本番'].map(v => h('option', { value: v }, translated(v))))))),
       h('p', { class: 'muted' }, '下のボタンで項目を切り替えます。使う項目だけを入れてください。'),

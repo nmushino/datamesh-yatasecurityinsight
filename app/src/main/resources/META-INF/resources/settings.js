@@ -391,7 +391,15 @@ function recordBox(name, boxes) {
     h('button', { type: 'button', onclick: act(finish, false) }, translated('記録を終える')),
     h('button', { type: 'button', class: 'danger', onclick: act(cancel, false) }, translated('取り消す')),
     h('span', { class: 'muted' }, translated('開いたウィンドウで画面を順に操作してから、「終了して取り込む」を押します (15分まで)。')));
-  const choose = found => {
+  const choose = result => {
+    // ログインした場合は、空のログインの欄を埋める
+    const login = Object.entries(result.login || {});
+    login.forEach(([key, value]) => { if (boxes[key] && !boxes[key].value.trim()) boxes[key].value = value; });
+    if (login.length) {
+      say(translated(result.login.usernameEnv ? 'ログインの欄に入れました。確かめてください'
+        : 'ログインの欄に入れました。利用者名とパスワードの環境変数の名前は、自分で指定してください'));
+    }
+    const found = result.paths;
     // 画面は、GET で開いて表示できたもの。ログアウトと削除らしいパスは、初めから除外にする
     const paths = [...new Set(found.filter(r => r.document && r.method === 'GET' && r.status < 400).map(r => r.path))].sort();
     const picks = paths.map(p => ({ path: p, use: /log-?out|sign-?out|delete|remove/i.test(p) ? 'exclude' : 'screen' }));

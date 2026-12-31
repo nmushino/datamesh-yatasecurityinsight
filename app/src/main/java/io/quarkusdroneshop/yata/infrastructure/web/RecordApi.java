@@ -9,12 +9,14 @@ import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import java.io.IOException;
-import java.util.List;
 import java.util.Map;
 
 /** 記録用のブラウザ。手元の起動で、検証環境の対象だけに使える。 */
 @Path("/api/admin/targets/{name}/record")
 public class RecordApi {
+
+    @jakarta.inject.Inject
+    DummyApi dummy;
 
     private final Caller caller;
     private final Db db;
@@ -48,10 +50,10 @@ public class RecordApi {
 
     /** 記録を終えて、通ったパスを返す。 */
     @POST
-    public List<Map<String, Object>> stop(@PathParam("name") String name) throws IOException {
+    public Recorder.Recording stop(@PathParam("name") String name) throws IOException {
         caller.admin();
         caller.target(name);
-        return recorder.stop();
+        return dummy.withNames(recorder.stop());
     }
 
     @DELETE
