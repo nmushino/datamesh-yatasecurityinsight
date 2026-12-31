@@ -9,21 +9,25 @@ pages.dashboard = async () => {
   const latest = targets.filter(t => t.counts);
   const total = level => latest.reduce((n, t) => n + t.counts[level], 0);
   const tile = (label, value, cls) => h('span', { class: cls }, label, h('b', {}, value));
-  // 対象ごとに、直近10回の「高」と「中」を古い順に棒で示す
+  // 対象ごとに、直近15回の「高」「中」「低」を古い順に棒で示す
   const trend = name => {
-    const list = runs.filter(r => r.target === name).slice(0, 10).reverse();
-    const max = Math.max(1, ...list.map(r => r.counts.HIGH + r.counts.MEDIUM));
+    const list = runs.filter(r => r.target === name).slice(0, 15).reverse();
+    const max = Math.max(1, ...list.map(r => r.counts.HIGH + r.counts.MEDIUM + r.counts.LOW));
     const svg = (tag, attrs, ...inner) => {
       const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
       for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
       e.append(...inner);
       return e;
     };
-    return svg('svg', { class: 'trend', width: 180, height: 40, role: 'img', 'aria-label': '指摘の推移' }, ...list.flatMap((r, i) => {
-      const high = r.counts.HIGH / max * 38, medium = r.counts.MEDIUM / max * 38;
-      const tip = () => svg('title', {}, `${time(r.evaluated_at)} 高 ${r.counts.HIGH} / 中 ${r.counts.MEDIUM}`);
-      return [svg('rect', { class: 'm', x: i * 18, y: 40 - medium, width: 14, height: medium }, tip()),
-        svg('rect', { class: 'h', x: i * 18, y: 40 - medium - high, width: 14, height: high }, tip())];
+    return svg('svg', { class: 'trend', width: 210, height: 40, role: 'img', 'aria-label': 'セキュリティリスクの推移' }, ...list.flatMap((r, i) => {
+      const tip = () => svg('title', {}, `${time(r.evaluated_at)} 高 ${r.counts.HIGH} / 中 ${r.counts.MEDIUM} / 低 ${r.counts.LOW}`);
+      // 下から高、中、低の順に積む
+      let y = 40;
+      return [['h', r.counts.HIGH], ['m', r.counts.MEDIUM], ['l', r.counts.LOW]].map(([cls, n]) => {
+        const height = n / max * 38;
+        y -= height;
+        return svg('rect', { class: cls, x: i * 14, y, width: 11, height }, tip());
+      });
     }));
   };
   // 円グラフ。名前と件数は凡例に書くので、色が見分けられなくても分かる
@@ -64,14 +68,24 @@ pages.dashboard = async () => {
       : h('ul', { class: 'stale' }, stale.slice(0, 6).map(t => h('li', {}, link('#target/' + t.name, t.name),
         t.run_id ? h('span', {}, `${days(t)}日前`) : h('span', {}, '未診断')))),
     stale.length > 6 && h('p', { class: 'muted' }, `ほかに ${stale.length - 6} 件`)));
+  // 最新の回を、その前の最大5回の平均と比べる。調べられなかった回 (判定できない) は、減ったように見えるので使わない
+  const direction = name => {
+    const scores = runs.filter(r => r.target === name && toneOf(r.outcome) !== 'unknown').slice(0, 6)
+      .map(r => r.counts.HIGH * 10 + r.counts.MEDIUM * 3 + r.counts.LOW);
+    if (scores.length < 2) return h('span', { class: 'muted' }, '-');
+    const [now, ...before] = scores;
+    const base = before.reduce((a, b) => a + b, 0) / before.length;
+    const [cls, arrow, word] = now > base * 1.1 ? ['up', '↗', '増加'] : now < base * 0.9 ? ['down', '↘', '減少'] : ['flat', '→', '維持'];
+    return h('span', { class: 'direction ' + cls }, h('b', { 'aria-hidden': 'true' }, arrow), h('span', {}, word));
+  };
   return [title('ダッシュボード'),
     card('最新の診断の合計', h('div', { class: 'counts' }, tile('対象', targets.length), tile('高', total('HIGH'), total('HIGH') ? 'nHIGH' : null),
       tile('中', total('MEDIUM'), total('MEDIUM') ? 'nMEDIUM' : null), tile('低', total('LOW')),
       tile('問題のあるライブラリ', new Set(parts.map(p => p.target + '/' + p.component)).size))),
     overview,
-    card('対象ごと', table(['対象', '最後の判定', '指摘', '高と中の推移 (直近10回)'], [...latest].sort((a, b) =>
-      b.counts.HIGH - a.counts.HIGH || b.counts.MEDIUM - a.counts.MEDIUM).map(t => [link('#target/' + t.name, t.name),
-      link('#runs/' + t.run_id, verdictBadge(t.outcome)), counts(t.counts), trend(t.name)]), '診断の結果がまだありません'))];
+    card('対象ごと', table(['対象', '最後の判定', '指摘', 'セキュリティリスクの推移 (直近15回)', '最近の傾向'], [...latest].sort((a, b) =>
+      new Date(b.evaluated_at) - new Date(a.evaluated_at)).map(t => [link('#target/' + t.name, t.name),
+      link('#runs/' + t.run_id, verdictBadge(t.outcome)), counts(t.counts), trend(t.name), direction(t.name)]), '診断の結果がまだありません'))];
 };
 
 const testPages = {

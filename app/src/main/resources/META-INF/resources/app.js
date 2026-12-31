@@ -174,7 +174,7 @@ const verdictBadge = o => {
   const tone = toneOf(o), reference = o.startsWith('REFERENCE_');
   const mark = { bad: 'M12 4 2.5 20h19L12 4ZM12 10v4M12 17v.5', good: 'M5 12.5 10 17l9-10', unknown: 'M9 9a3 3 0 1 1 4 2.8c-.7.3-1 .8-1 1.7M12 17v.5' }[tone];
   return h('span', { class: 'badge ' + tone }, icon(mark),
-    h('span', {}, reference ? (tone === 'bad' ? '問題あり' : '問題なし') : OUTCOME[o]),
+    h('span', {}, reference ? { bad: '問題あり', good: '問題なし', unknown: '判定できない' }[tone] : OUTCOME[o]),
     reference && h('small', {}, '参考'));
 };
 const counts = c => c ? h('span', { class: 'tally' }, h(c.HIGH ? 'strong' : 'span', { class: c.HIGH ? 'high' : null }, `高 ${c.HIGH}`), ' / ',
