@@ -129,9 +129,6 @@ const Editor = (() => {
           '1行に「正規表現 理由」'))),
       image: grid(text('image', 'イメージ', image.ref),
       text('publicKey', '署名の公開鍵のファイル名', image.publicKey)),
-      repo: h('div', {}, part('Git リポジトリ (渡すと、依存する部品と秘密情報を調べます)',
-        hint(text('repoUrl', 'リポジトリの URL', repo.url, { placeholder: 'https://github.com/組織/名前' }), 'https だけです'),
-        hint(text('repoTokenEnv', '読み取りトークンの環境変数', repo.tokenEnv, secret), '非公開のリポジトリだけ'))),
       kafka: h('div', {}, grid(text('kafka', 'Kafka の試験の設定ファイル名', kafka.configFile)),
         h('p', {}, link('#kafka-config', 'Kafka の設定ファイルを画面で作る'))) };
     const value = () => {
@@ -159,6 +156,10 @@ const Editor = (() => {
       usernameEnv: 'YATA_SECRET_APP_USER', passwordEnv: 'YATA_SECRET_APP_PASSWORD',
       screens: '/\n/orders\n/orders/1', excludes: '/logout ログアウトするため\n/admin/delete.* データを消すため' };
     const sample = () => Object.entries(examples).forEach(([k, v]) => { if (!boxes[k].value.trim()) boxes[k].value = v; });
+    // Git は、画面の診断を補う任意の項目。同じ欄の下に置く
+    groups.web.append(part('ソースコード (任意。渡すと、依存する部品と秘密情報も調べます)',
+      hint(text('repoUrl', 'Git リポジトリの URL', repo.url, { placeholder: 'https://github.com/組織/名前' }), 'https だけです'),
+      hint(text('repoTokenEnv', '読み取りトークンの環境変数', repo.tokenEnv, secret), '非公開のリポジトリだけ')));
     groups.web.prepend(h('div', { class: 'sample' },
       h('button', { type: 'button', onclick: sample }, 'サンプルを入力'),
       h('span', { class: 'muted' }, '空の欄だけに例を入れます。自分の対象の値に直してから保存してください。')));
@@ -209,7 +210,7 @@ pages.settings = async function (name) {
     else location.hash = '#target/' + t.name;
   }, 'primary'));
   const panels = { 画面: [basic.groups.web, saveBasic()], イメージ: [basic.groups.image, saveBasic()],
-    Git: [basic.groups.repo, saveBasic()], Kafka: [basic.groups.kafka, saveBasic()] };
+    Kafka: [basic.groups.kafka, saveBasic()] };
   if (t.environment === '検証') {
     const parts = Editor.kinds.map(kind => [kind, Editor.section(kind, t.config[kind])]);
     const saveTests = () => h('div', { class: 'actions' }, button('保存', async () => {

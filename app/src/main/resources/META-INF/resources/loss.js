@@ -34,11 +34,16 @@ const Loss = (() => {
       conditions: Object.fromEntries(CONDITIONS.map(([k, , p]) => [k, { on: false, points: p }])) };
   }
 
-  // 事故の規模を選ぶと、対応費、停止、人件費、人数を入れ替える
+  // 事故の規模を選ぶと、対応費、停止、人件費、人数を入れ替える。
+  // 入れた値は規模ごとに残し、その規模に戻すと呼び出す
   function pick(state, size) {
+    if (size === state.size) return;
+    const kept = state.kept || (state.kept = {});
+    kept[state.size] = Object.fromEntries(Object.keys(SIZES[state.size].v).map(k => [k, structuredClone(state.values[k])]));
     state.size = size;
     for (const [key, v] of Object.entries(SIZES[size].v)) {
-      state.values[key] = { v: v.slice(), st: key === 'resp' ? '調査' : '仮', why: key === 'resp' ? SIZES[size].why : '', who: '', at: today() };
+      state.values[key] = kept[size] ? structuredClone(kept[size][key])
+        : { v: v.slice(), st: key === 'resp' ? '調査' : '仮', why: key === 'resp' ? SIZES[size].why : '', who: '', at: today() };
     }
   }
 

@@ -26,10 +26,49 @@ pages.dashboard = async () => {
         svg('rect', { class: 'h', x: i * 18, y: 40 - medium - high, width: 14, height: high }, tip())];
     }));
   };
+  // 円グラフ。名前と件数は凡例に書くので、色が見分けられなくても分かる
+  const donut = (label, parts) => {
+    const svg = (tag, attrs, ...inner) => {
+      const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+      e.append(...inner);
+      return e;
+    };
+    const sum = parts.reduce((n, p) => n + p[1], 0) || 1;
+    let offset = 25;
+    const arcs = parts.map(([name, n, tone]) => {
+      const length = n / sum * 100;
+      const arc = svg('circle', { class: 'arc ' + tone, cx: 21, cy: 21, r: 15.9155, 'stroke-dasharray': `${length} ${100 - length}`,
+        'stroke-dashoffset': offset });
+      offset -= length;
+      return arc;
+    });
+    return card(label, h('div', { class: 'donut' }, svg('svg', { viewBox: '0 0 42 42', width: 96, height: 96, role: 'img', 'aria-label': label }, ...arcs),
+      h('ul', {}, parts.map(([name, n, tone]) => h('li', { class: tone }, h('span', {}, name), h('b', {}, n))))));
+  };
+  const outcomes = (name, test, tone) => [name, targets.filter(test).length, tone];
+  const judged = tone => t => t.outcome && toneOf(t.outcome) === tone;
+  const worst = t => !t.counts ? null : t.counts.HIGH ? 'HIGH' : t.counts.MEDIUM ? 'MEDIUM' : t.counts.LOW ? 'LOW' : 'NONE';
+  // 診断していないか、7日以上たった対象を、古い順に並べる
+  const STALE_DAYS = 7;
+  const days = t => Math.floor((Date.now() - new Date(t.evaluated_at)) / 86400000);
+  const stale = targets.filter(t => t.status === 'ACTIVE' && (!t.run_id || days(t) >= STALE_DAYS))
+    .sort((a, b) => (a.run_id ? new Date(a.evaluated_at) : 0) - (b.run_id ? new Date(b.evaluated_at) : 0));
+  const overview = h('div', { class: 'overview' },
+    donut('合否の割合', [outcomes('問題あり', judged('bad'), 't-bad'), outcomes('判定できない', judged('unknown'), 't-warn'),
+      outcomes('問題なし', judged('good'), 't-good'), outcomes('未診断', t => !t.run_id, 't-none')]),
+    donut('最も重い指摘', [outcomes('高', t => worst(t) === 'HIGH', 't-bad'), outcomes('中', t => worst(t) === 'MEDIUM', 't-warn'),
+      outcomes('低', t => worst(t) === 'LOW', 't-low'), outcomes('指摘なし', t => worst(t) === 'NONE', 't-good'),
+      outcomes('未診断', t => !t.run_id, 't-none')]),
+    card('診断が必要な対象', stale.length === 0 ? h('p', { class: 'muted' }, '未診断と、7日以上診断していない対象はありません')
+      : h('ul', { class: 'stale' }, stale.slice(0, 6).map(t => h('li', {}, link('#target/' + t.name, t.name),
+        t.run_id ? h('span', {}, `${days(t)}日前`) : h('span', {}, '未診断')))),
+    stale.length > 6 && h('p', { class: 'muted' }, `ほかに ${stale.length - 6} 件`)));
   return [title('ダッシュボード'),
     card('最新の診断の合計', h('div', { class: 'counts' }, tile('対象', targets.length), tile('高', total('HIGH'), total('HIGH') ? 'nHIGH' : null),
       tile('中', total('MEDIUM'), total('MEDIUM') ? 'nMEDIUM' : null), tile('低', total('LOW')),
-      tile('弱点のある部品', new Set(parts.map(p => p.target + '/' + p.component)).size))),
+      tile('問題のあるライブラリ', new Set(parts.map(p => p.target + '/' + p.component)).size))),
+    overview,
     card('対象ごと', table(['対象', '最後の判定', '指摘', '高と中の推移 (直近10回)'], [...latest].sort((a, b) =>
       b.counts.HIGH - a.counts.HIGH || b.counts.MEDIUM - a.counts.MEDIUM).map(t => [link('#target/' + t.name, t.name),
       link('#runs/' + t.run_id, verdictBadge(t.outcome)), counts(t.counts), trend(t.name)]), '診断の結果がまだありません'))];

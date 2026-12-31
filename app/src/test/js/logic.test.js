@@ -83,3 +83,15 @@ test('データの経路: 場所で読める、読めないが分かれる役割
     b: [{ resource: 't2', role: '一般', read: true }] });
   assert.deepStrictEqual(r.mismatch, ['一般']);
 });
+
+test('影響シミュレーション: 規模を切り替えて戻しても、入れた値が残る', () => {
+  const Loss = require('../../main/resources/META-INF/resources/loss.js');
+  const state = Loss.initial();
+  state.values.resp.v = [1, 2, 3];
+  state.values.resp.who = '担当A';
+  Loss.pick(state, 0);
+  assert.deepStrictEqual(state.values.days.v, [0, 0, 0]);
+  Loss.pick(state, 1);
+  assert.deepStrictEqual(state.values.resp.v, [1, 2, 3]);
+  assert.strictEqual(state.values.resp.who, '担当A');
+});

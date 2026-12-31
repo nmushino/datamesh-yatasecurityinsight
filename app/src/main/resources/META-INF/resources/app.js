@@ -476,7 +476,7 @@ const pages = {
         h('label', {}, '環境', head.environment = h('select', {},
           ['検証', '本番'].map(v => h('option', { value: v }, translated(v))))))),
       h('p', { class: 'muted' }, '下のボタンで項目を切り替えます。使う項目だけを入れてください。'),
-      Editor.tabs({ 画面: [basic.groups.web], イメージ: [basic.groups.image], Git: [basic.groups.repo],
+      Editor.tabs({ 画面: [basic.groups.web], イメージ: [basic.groups.image],
         Kafka: [basic.groups.kafka], 環境設定: Editor.layout(parts) }),
       h('div', { class: 'actions' }, h('button', { type: 'button', class: 'primary', onclick: act(async () => {
         const name = head.name.value.trim();
@@ -704,7 +704,8 @@ const pages = {
   // part: 'settings' は試算に使う値、'test' は結果と条件
   async loss(part = 'settings') {
     const [saved, components] = await Promise.all([api('/loss'), api('/components')]);
-    const state = saved.state || Loss.initial();
+    let state = saved.state || Loss.initial();
+    let note = '';
     const canSave = me.admin || me.operator;
     const root = h('div', { class: 'stack' });
     const results = h('div', { 'aria-live': 'polite' });
@@ -786,7 +787,16 @@ const pages = {
         card('ライブラリの参考値', h('p', { class: 'muted' },
           'その脆弱性が1つ残っていた場合の試算です。上の結果には影響しません。公開情報の参考値 (2026-12-30 時点) で、EPSS は日々変わります。'), references),
         card(null, link('#admin/loss', '試算に使う値を変える'))];
-      root.replaceChildren(...(part === 'test' ? test() : [period, values]));
+      // 保存するたびに版が残る。呼び出しただけでは、保存しない
+      const versions = card('保存した版', table(['版', '名前', '保存日時', '保存した人', ''], (saved.versions || []).map(v => [String(v.no),
+        v.note || '-', time(v.saved_at), v.saved_by, h('button', { type: 'button', onclick: () => {
+          state = structuredClone(v.state);
+          draw();
+          say(translated(`版 ${v.no} を呼び出しました。使うには保存してください`));
+        } }, '呼び出す')]), 'まだ保存していません'),
+      canSave && h('label', { class: 'small' }, '次に保存する版の名前 (任意)', h('input', { type: 'text', maxLength: 100, value: note,
+        oninput: e => { note = e.target.value; } })));
+      root.replaceChildren(...(part === 'test' ? test() : [period, values, versions]));
       update();
       translate(root);
     }
@@ -794,7 +804,7 @@ const pages = {
     draw();
     return [title(part === 'test' ? '影響シミュレーション' : '影響シミュレーションの設定', saved.saved_by && h('span', { class: 'muted' }, `保存: ${saved.saved_by}`),
       canSave && h('button', { type: 'button', onclick: act(async () => { await api('/loss', 'DELETE'); }) }, '初期値に戻す'),
-      canSave && h('button', { type: 'button', class: 'primary', onclick: act(async () => { await api('/loss', 'PUT', { state }); }) }, '保存する')),
+      canSave && h('button', { type: 'button', class: 'primary', onclick: act(async () => { await api('/loss', 'PUT', { state, note }); await render(); }) }, '保存する')),
       root];
   },
 

@@ -234,3 +234,10 @@ body.recording{display:flex;flex-direction:column;height:100vh;margin:0;padding:
 .recbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:8px 12px;background:#16212c;color:#fff}
 .recbar span{flex:1;min-width:200px;font-weight:700}
 .recording iframe{flex:1;width:100%;border:0}
+.overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;align-items:stretch}.overview>*{margin:0}
+.donut{display:flex;align-items:center;gap:16px}.donut svg{flex:none}.donut .arc{fill:none;stroke-width:6}
+.donut .arc.t-bad{stroke:#c0261b}.donut .arc.t-warn{stroke:#d96500}.donut .arc.t-low{stroke:#8a94a0}.donut .arc.t-good{stroke:#1d8a63}.donut .arc.t-none{stroke:#9cc0ec}
+.donut ul,.stale{list-style:none;margin:0;padding:0}.donut ul{flex:1}.donut li span{white-space:nowrap}.donut li,.stale li{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
+.donut li span::before{content:"";display:inline-block;width:10px;height:10px;margin-right:6px}
+.donut li.t-bad span::before{background:#c0261b}.donut li.t-warn span::before{background:#d96500}.donut li.t-low span::before{background:#8a94a0}.donut li.t-good span::before{background:#1d8a63}.donut li.t-none span::before{background:#9cc0ec}
+.stale li>span{color:#92500a;white-space:nowrap}.stale a{overflow-wrap:anywhere}

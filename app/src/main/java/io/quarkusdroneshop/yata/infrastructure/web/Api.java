@@ -701,6 +701,8 @@ public class Api {
         if (saved != null && saved.get("saved") instanceof Map<?, ?> m) {
             m.forEach((k, v) -> result.put(String.valueOf(k), v));
         }
+        result.put("versions", db.query("SELECT value::jsonb AS saved FROM setting WHERE key LIKE 'loss-version:%' "
+                + "ORDER BY key DESC LIMIT 30").stream().map(r -> r.get("saved")).toList());
         return result;
     }
 
@@ -709,12 +711,37 @@ public class Api {
     public void saveLoss(Map<String, Object> body) {
         Access a = caller.access();
         Caller.require(a.admin() || a.operator());
+        String note = body.get("note") instanceof String n ? n.strip() : "";
+        if (note.length() > 100) {
+            throw new BadRequestException("版の名前は100文字までです");
+        }
         String value = Db.tree(Map.of("state", body.get("state"), "saved_by", caller.name())).toString();
         if (value.length() > 20_000) {
             throw new BadRequestException("入力が長すぎます");
         }
+        keepEarlierLoss();
+        saveLossVersion(body.get("state"), caller.name(), note);
         db.update("INSERT INTO setting (key, value) VALUES ('loss', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", value);
         db.audit(caller.name(), "影響シミュレーションの保存", null, null);
+    }
+
+    /** 版を残す仕組みより前に保存した内容は、書き換えたり初期値に戻したりする前に、最初の版にする。 */
+    private void keepEarlierLoss() {
+        if (db.first("SELECT 1 AS found FROM setting WHERE key LIKE 'loss-version:%'") != null) {
+            return;
+        }
+        Map<String, Object> before = db.first("SELECT value::jsonb AS saved FROM setting WHERE key = 'loss'");
+        if (before != null && before.get("saved") instanceof Map<?, ?> m) {
+            saveLossVersion(m.get("state"), String.valueOf(m.get("saved_by")), "版を残す前の内容");
+        }
+    }
+
+    private void saveLossVersion(Object state, String by, String note) {
+        Map<String, Object> last = db.first("SELECT key FROM setting WHERE key LIKE 'loss-version:%' ORDER BY key DESC LIMIT 1");
+        int no = last == null ? 1 : Integer.parseInt(((String) last.get("key")).substring("loss-version:".length())) + 1;
+        db.update("INSERT INTO setting (key, value) VALUES (?, ?)", String.format("loss-version:%06d", no),
+                Db.tree(Map.of("no", no, "note", note, "saved_by", by, "saved_at",
+                        java.time.OffsetDateTime.now().toString(), "state", state)).toString());
     }
 
     @DELETE
@@ -722,6 +749,7 @@ public class Api {
     public void resetLoss() {
         Access a = caller.access();
         Caller.require(a.admin() || a.operator());
+        keepEarlierLoss();
         db.update("DELETE FROM setting WHERE key = 'loss'");
         db.audit(caller.name(), "影響シミュレーションを初期値に戻す", null, null);
     }
