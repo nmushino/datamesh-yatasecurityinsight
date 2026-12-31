@@ -102,7 +102,8 @@ const Editor = (() => {
     const text = (key, label, value, attrs = {}) => h('label', {}, label,
       boxes[key] = h('input', { value: value ?? '', ...attrs }));
     const area = (key, label, value) => h('label', {}, label, boxes[key] = h('textarea', { rows: 3 }, value));
-    const node = h('div', { class: 'grid' },
+    const grid = (...fields) => h('div', { class: 'grid' }, fields);
+    const groups = { web: grid(
       text('baseUrl', '画面の URL (パスなし)', web.baseUrl),
       text('pageUrl', 'ログインの画面の URL', login.pageUrl),
       text('usernameEnv', '利用者名の環境変数', login.usernameEnv, { placeholder: 'YATA_SECRET_…' }),
@@ -111,10 +112,10 @@ const Editor = (() => {
       text('totpEnv', 'ワンタイムパスワードの環境変数 (使う場合)', login.totpEnv, { placeholder: 'YATA_SECRET_…' }),
       area('screens', '登録する画面 (1行に1つ)', (web.screens || []).join('\n')),
       area('excludes', '調べないパス (1行に「正規表現 理由」)',
-        (web.excludes || []).map(e => `${e.pattern} ${e.reason}`).join('\n')),
-      text('image', 'イメージ', image.ref),
-      text('publicKey', '署名の公開鍵のファイル名', image.publicKey),
-      text('kafka', 'Kafka の試験の設定ファイル名', kafka.configFile));
+        (web.excludes || []).map(e => `${e.pattern} ${e.reason}`).join('\n'))),
+      image: grid(text('image', 'イメージ', image.ref),
+      text('publicKey', '署名の公開鍵のファイル名', image.publicKey)),
+      kafka: grid(text('kafka', 'Kafka の試験の設定ファイル名', kafka.configFile)) };
     const value = () => {
       const v = Object.fromEntries(Object.entries(boxes).map(([k, b]) => [k, b.value.trim()]));
       const lines = s => s.split('\n').map(l => l.trim()).filter(Boolean);
@@ -134,7 +135,7 @@ const Editor = (() => {
       if (v.kafka) out.kafka = { ...kafka, configFile: v.kafka };
       return out;
     };
-    return { node, value };
+    return { groups, value };
   }
 
   // 3つの「使う」を横に並べ、その下に選んだ試験の入力欄を出す
@@ -149,7 +150,22 @@ const Editor = (() => {
     return { node, value: () => value.path ? value : null };
   }
 
-  return { section, layout, basic, bola, kinds: ['postgres', 'iceberg', 'mcp'] };
+  // ボタンで入力欄を切り替える。隠した欄の内容も残るので、切り替えても消えない
+  function tabs(panels) {
+    let chosen = sessionStorage.getItem('settings.tab');
+    if (!panels[chosen]) chosen = Object.keys(panels)[0];
+    const bodies = Object.entries(panels).map(([name, content]) => [name, h('div', { class: 'tab-body' }, content)]);
+    const buttons = bodies.map(([name]) => [name, h('button', { type: 'button', onclick: () => show(name) }, translated(name))]);
+    const show = name => {
+      sessionStorage.setItem('settings.tab', name);
+      bodies.forEach(([n, b]) => { b.hidden = n !== name; });
+      buttons.forEach(([n, b]) => { b.classList.toggle('selected', n === name); b.setAttribute('aria-pressed', String(n === name)); });
+    };
+    show(chosen);
+    return h('section', {}, h('div', { class: 'tabs', role: 'group' }, buttons.map(b => b[1])), bodies.map(b => b[1]));
+  }
+
+  return { section, layout, tabs, basic, bola, kinds: ['postgres', 'iceberg', 'mcp'] };
 })();
 
 pages.settings = async function (name) {
@@ -160,41 +176,49 @@ pages.settings = async function (name) {
   const out = [title('設定の編集: ' + t.name, back)];
   out.push(await ConfigApproval(t.name));
   const basic = Editor.basic(t.config);
-  out.push(card('画面、イメージ、Kafka', basic.node, h('div', { class: 'actions' }, button('画面、イメージ、Kafka を保存', async () => {
+  const saveBasic = () => h('div', { class: 'actions' }, button('保存', async () => {
     const saved = await api(`/admin/targets/${t.name}/config`, 'PUT', basic.value());
     if (saved && saved.pending) say(translated('変更を申請しました。承認するまで使いません'));
     else location.hash = '#target/' + t.name;
-  }, 'primary'))));
+  }, 'primary'));
+  const panels = { 画面: [basic.groups.web, saveBasic()], イメージ: [basic.groups.image, saveBasic()],
+    Kafka: [basic.groups.kafka, saveBasic()] };
   if (t.environment === '検証') {
     const parts = Editor.kinds.map(kind => [kind, Editor.section(kind, t.config[kind])]);
-    out.push(card('データ基盤と MCP の試験', ...Editor.layout(parts),
+    const saveTests = () => h('div', { class: 'actions' }, button('保存', async () => {
+      await api(`/admin/targets/${t.name}/config`, 'PUT',
+        Object.fromEntries(parts.map(([kind, part]) => [kind, part.value()])));
+      location.hash = '#target/' + t.name;
+    }, 'primary'));
+    panels.DB = [...Editor.layout(parts.filter(p => p[0] !== 'mcp')),
       t.config.iceberg && h('div', { class: 'actions' }, h('button', { type: 'button', onclick: act(async () => {
         const found = await api(`/targets/${t.name}/iceberg-tables`);
         parts.find(p => p[0] === 'iceberg')[1].add(found);
         say(translated('表を足しました。読んでよい役割を選んでから保存してください'));
-      }, false) }, 'Iceberg のカタログから表を読み込む')),h('p', { class: 'muted' }, '権限の表を確定してある対象は、表の読み書きはその版を使います。列と行の制限は、ここの指定を使います。'),
-        h('div', { class: 'actions' }, button('試験の設定を保存', async () => {
-          await api(`/admin/targets/${t.name}/config`, 'PUT',
-            Object.fromEntries(parts.map(([kind, part]) => [kind, part.value()])));
-          location.hash = '#target/' + t.name;
-        }, 'primary'))));
+      }, false) }, 'Iceberg のカタログから表を読み込む')),
+      h('p', { class: 'muted' }, '権限の表を確定してある対象は、表の読み書きはその版を使います。列と行の制限は、ここの指定を使います。'),
+      saveTests()];
+    panels.MCP = [...Editor.layout(parts.filter(p => p[0] === 'mcp')), saveTests()];
   } else {
-    out.push(card(null, h('p', {}, 'Postgres、Iceberg、MCP、BOLA の試験は、検証環境の対象だけで設定できます。')));
+    panels.DB = panels.MCP = [h('p', {}, 'Postgres、Iceberg、MCP、BOLA の試験は、検証環境の対象だけで設定できます。')];
   }
+  // BOLA は API の試験の一部なので、画面の下に置く
   if (t.environment === '検証' && t.config.web) {
     const saved = await api('/apitest/' + encodeURIComponent(t.name));
     const plan = saved.plan;
+    const heading = h('h3', {}, '利用者ごとのデータ (BOLA)');
     if (plan && (plan.roles || []).length) {
       const editor = Editor.bola(plan);
-      out.push(card('利用者ごとのデータ (BOLA)', editor.node, h('div', { class: 'actions' }, button('BOLA の設定を保存', async () => {
+      panels['画面'].push(heading, editor.node, h('div', { class: 'actions' }, button('BOLA の設定を保存', async () => {
         const next = { ...plan, bola: editor.value() };
         if (!next.bola) delete next.bola;
         await api('/admin/apitest/' + t.name, 'PUT', next);
-      }, 'primary'))));
+      }, 'primary')));
     } else {
-      out.push(card('利用者ごとのデータ (BOLA)', h('p', {}, '先に ', link('#api', 'API の試験'), ' で、役割と API を保存します。')));
+      panels['画面'].push(heading, h('p', {}, '先に ', link('#api', 'API の試験'), ' で、役割と API を保存します。'));
     }
   }
+  out.push(Editor.tabs(panels));
   return out;
 };
 

@@ -207,3 +207,7 @@ section.hero{padding:0;overflow:hidden;border:1px solid #dfe5ec;box-shadow:0 2px
 .hero-edit label{flex:1;min-width:220px;max-width:420px}
 .hero-id{display:flex;align-items:center;gap:4px;margin:2px 0 0;font-size:13px;opacity:.75}
 .list-id{display:block;font-size:12px;opacity:.6;font-weight:400}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:20px;padding:4px;background:#eef1f5;border-radius:12px;width:max-content;max-width:100%}
+.tabs button{border:0;background:transparent;color:#41516a;border-radius:9px;padding:8px 22px;font-weight:600}
+.tabs button.selected{background:#1b57b8;color:#fff;box-shadow:0 1px 4px rgba(21,33,54,.2)}
+.tab-body[hidden],.tab-body [hidden]{display:none}
