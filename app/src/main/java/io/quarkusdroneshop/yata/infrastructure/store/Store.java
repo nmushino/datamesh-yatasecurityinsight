@@ -48,7 +48,7 @@ public class Store {
      * @param judge 残っている指摘から、差分と合否を作る
      */
     public Recorded record(String target, String mode, OffsetDateTime now, List<EngineResult> results,
-                        Function<List<OpenFinding>, Saved> judge) throws SQLException {
+                        Function<List<OpenFinding>, Saved> judge, List<String> carried) throws SQLException {
         try (Connection c = dataSource.getConnection()) {
             schema(c);
             c.setAutoCommit(false);
@@ -59,14 +59,20 @@ public class Store {
                 }
                 Saved saved = judge.apply(open(c, target, mode));
                 long run = insertRun(c, target, mode, now, saved.verdict(), results);
+                try (PreparedStatement s = c.prepareStatement("UPDATE run SET carried = ?::jsonb WHERE id = ?")) {
+                    s.setString(1, json(carried));
+                    s.setLong(2, run);
+                    s.executeUpdate();
+                }
+                // 持ち越した指摘は、今回は調べていないので「最後に出た回」を変えない
                 for (OpenFinding f : saved.diff().added()) {
-                    upsert(c, target, mode, run, f, "OPEN");
+                    upsert(c, target, mode, run, f, "OPEN", carried);
                 }
                 for (OpenFinding f : saved.diff().continuing()) {
-                    upsert(c, target, mode, run, f, "OPEN");
+                    upsert(c, target, mode, run, f, "OPEN", carried);
                 }
                 for (OpenFinding f : saved.diff().resolved()) {
-                    upsert(c, target, mode, run, f, "RESOLVED");
+                    upsert(c, target, mode, run, f, "RESOLVED", carried);
                 }
                 c.commit();
                 return new Recorded(run, saved);
@@ -159,8 +165,11 @@ public class Store {
         }
     }
 
-    private static void upsert(Connection c, String target, String mode, long run, OpenFinding f, String status)
-            throws SQLException {
+    private static void upsert(Connection c, String target, String mode, long run, OpenFinding f, String status,
+                               List<String> carried) throws SQLException {
+        if (carried.contains(f.engine())) {
+            return;
+        }
         try (PreparedStatement s = c.prepareStatement("INSERT INTO finding (target, mode, engine, fingerprint, "
                 + "status, first_run, last_run, detail, scope, due) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, "
                 + "current_date + ?) "

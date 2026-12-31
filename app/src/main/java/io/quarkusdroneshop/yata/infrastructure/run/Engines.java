@@ -7,6 +7,8 @@ import io.quarkusdroneshop.yata.infrastructure.engine.ApiProbe;
 import io.quarkusdroneshop.yata.infrastructure.engine.ApiScan;
 import io.quarkusdroneshop.yata.infrastructure.engine.Cosign;
 import io.quarkusdroneshop.yata.infrastructure.engine.IcebergScan;
+import io.quarkusdroneshop.yata.domain.permission.Definition;
+import io.quarkusdroneshop.yata.infrastructure.engine.KafkaMatrix;
 import io.quarkusdroneshop.yata.infrastructure.engine.KafkaProbe;
 import io.quarkusdroneshop.yata.infrastructure.engine.LoadGuard;
 import io.quarkusdroneshop.yata.infrastructure.engine.McpScan;
@@ -137,6 +139,11 @@ public class Engines {
         if (kafka != null) {
             stage.accept("Kafka の試験");
             results.add(KafkaProbe.run(kafkaClasspath, file(kafka.path("configFile").asText())));
+            if (config.has("kafkaExpect")) {
+                stage.accept("Kafka の ACL の突き合わせ");
+                results.add(KafkaMatrix.run(kafkaClasspath, file(kafka.path("configFile").asText()),
+                        Db.JSON.convertValue(config.get("kafkaExpect"), Definition.class), mode));
+            }
         }
         return results;
     }

@@ -166,3 +166,4 @@ label.pick { display: inline-flex; align-items: center; gap: 4px; margin-right: 
 label.pick input { width: auto; }
 .ops a.button.pill { border-radius: 999px; text-align: center; justify-content: center; }
 .grid label.pick { white-space: normal; }
+.fixnote { font-size: 11px; white-space: nowrap; margin-top: 2px; }

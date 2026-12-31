@@ -176,7 +176,6 @@ The first screen is the Dashboard.
 | [Running scans and reports](docs/testing.en.md) | Web screens, API, MCP, verdicts |
 | [Data platform tests](docs/data-platform.en.md) | Kafka, Postgres, Iceberg, permission management |
 | [Design](docs/design.md) (Japanese) | Overall design |
-| [Design of import features](docs/design-import.md) (Japanese) | Proposed features |
 
 ## References
 

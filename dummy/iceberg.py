@@ -29,6 +29,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401)
         if self.path == "/v1/namespaces":
             return self.reply(200, {"namespaces": [["sales"]]})
+        if self.path == "/v1/namespaces/sales/tables":
+            return self.reply(200, {"identifiers": [{"namespace": ["sales"], "name": n} for n in ("orders", "customers")]})
         if self.path == "/v1/namespaces/sales":
             with open(TOKEN_FILE) as f:
                 return self.reply(200, {"namespace": ["sales"], "properties": {"yata-scan-allowed": f.read().strip()}})

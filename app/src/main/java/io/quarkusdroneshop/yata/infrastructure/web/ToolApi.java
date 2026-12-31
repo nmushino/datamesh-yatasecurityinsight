@@ -1,5 +1,9 @@
 package io.quarkusdroneshop.yata.infrastructure.web;
 
+import jakarta.ws.rs.DELETE;
+import io.quarkusdroneshop.yata.infrastructure.engine.IcebergScan;
+import io.quarkusdroneshop.yata.domain.permission.TopicMatrix;
+import io.quarkusdroneshop.yata.domain.permission.Definition;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.quarkusdroneshop.yata.domain.permission.AclImpact;
@@ -75,6 +79,111 @@ public class ToolApi {
         List<AclImpact.Acl> acls = Db.JSON.convertValue(dump.path("acls"), new TypeReference<>() {});
         return AclImpact.effects(topics, acls, changes);
     }
+
+    public record Expectation(String content) {}
+
+    /** クラスタのトピックの名前と、保存した定義のトピック。 */
+    @GET
+    @Path("/targets/{name}/kafka-expectation")
+    public Map<String, Object> expectation(@PathParam("name") String name) {
+        caller.admin();
+        verification(name);
+        var row = db.first("SELECT value FROM setting WHERE key = ?", "kafkaexpect:" + name);
+        List<String> defined = new ArrayList<>();
+        if (row != null) {
+            try {
+                Db.JSON.readTree((String) row.get("value")).path("assets").forEach(a -> defined.add(a.path("name").asText()));
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return Map.of("defined", defined);
+    }
+
+    @GET
+    @Path("/targets/{name}/kafka-topics")
+    public List<String> topics(@PathParam("name") String name) {
+        caller.admin();
+        List<String> topics = new ArrayList<>();
+        dump(name).path("topics").forEach(t -> {
+            if (!t.asText().startsWith("__")) {
+                topics.add(t.asText());
+            }
+        });
+        return topics;
+    }
+
+    /** 読んでよい人の定義 (YAML)。次の診断から、ACL と突き合わせる。 */
+    @PUT
+    @Path("/targets/{name}/kafka-expectation")
+    public void saveExpectation(@PathParam("name") String name, Expectation body) {
+        caller.admin();
+        verification(name);
+        if (body == null || body.content() == null || body.content().length() > 200_000) {
+            throw new BadRequestException("定義のファイル (200KB まで) が必要です");
+        }
+        Definition definition;
+        try {
+            definition = YAML.readValue(body.content(), Definition.class);
+            TopicMatrix.compare(List.of(), List.of(), definition);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new BadRequestException("定義を読めません (項目は principals と assets の name、readers、writers です)");
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+        db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                "kafkaexpect:" + name, Db.JSON.valueToTree(definition).toString());
+        db.audit(caller.name(), "Kafka の定義の取り込み", name, definition.assets().size() + " トピック");
+    }
+
+    @DELETE
+    @Path("/targets/{name}/kafka-expectation")
+    public void removeExpectation(@PathParam("name") String name) {
+        caller.admin();
+        verification(name);
+        db.update("DELETE FROM setting WHERE key = ?", "kafkaexpect:" + name);
+        // 残すと「未確認」のままになる。過去の診断のレポートは残る
+        db.update("DELETE FROM fix_notice WHERE target = ? AND engine = 'kafka-matrix'", name);
+        db.update("DELETE FROM finding WHERE target = ? AND engine = 'kafka-matrix'", name);
+        db.audit(caller.name(), "Kafka の定義の取り消し", name, null);
+    }
+
+    /** Iceberg のカタログの表の名前。 */
+    @GET
+    @Path("/targets/{name}/iceberg-tables")
+    public List<String> icebergTables(@PathParam("name") String name) {
+        caller.admin();
+        var target = verification(name);
+        JsonNode iceberg = Db.tree(target.get("config")).get("iceberg");
+        if (iceberg == null) {
+            throw new BadRequestException("Iceberg の対象ではありません");
+        }
+        try {
+            return IcebergScan.tables(Db.JSON.convertValue(iceberg, IcebergScan.Config.class),
+                    (String) target.get("ownership_token"), System::getenv);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BadRequestException("中断しました");
+        } catch (IOException | IllegalArgumentException e) {
+            throw new BadRequestException("表を読み込めません: " + e.getMessage());
+        }
+    }
+
+    private JsonNode dump(String name) {
+        JsonNode kafka = Db.tree(verification(name).get("config")).get("kafka");
+        if (kafka == null) {
+            throw new BadRequestException("Kafka の対象ではありません");
+        }
+        try {
+            return Db.JSON.readTree(KafkaProbe.acls(kafkaClasspath, java.nio.file.Path.of(filesDir)
+                    .resolve(Targets.fileName(kafka.path("configFile").asText())).toAbsolutePath()));
+        } catch (IOException e) {
+            throw new BadRequestException("ACL を読めません。設定ファイル、環境変数、接続先を確かめてください");
+        }
+    }
+
+    private static final com.fasterxml.jackson.dataformat.yaml.YAMLMapper YAML =
+            new com.fasterxml.jackson.dataformat.yaml.YAMLMapper();
 
     /** データの定義と、それぞれの場所の直近の到達の結果。見られる対象の分だけ返す。 */
     @GET

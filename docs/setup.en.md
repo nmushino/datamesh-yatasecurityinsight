@@ -32,7 +32,7 @@ java -jar app/target/quarkus-app/quarkus-run.jar serve
 
 - Assigned sites are set in the administration screens. Non-administrators can only work with targets of their sites.
 - Target registrations and finding exclusions take effect after an administrator approves them. Approving your own request is recorded as self-approval.
-- Runs are executed one at a time. Scheduled runs are started by this process; a run that cannot start within an hour is skipped.
+- Runs are executed one at a time. Scheduled runs are started by this process; a run that cannot start within an hour is skipped. Choose "Everything" or "Component check only" (targets with an image). A component-only run reuses the other results from the previous run; once those are 7 or more days old, the verdict is undetermined.
 - Emergency stop cancels waiting runs and stops the scan containers Yata started.
 - Require multi-factor authentication for administrators in Keycloak. Yata does not check this.
 

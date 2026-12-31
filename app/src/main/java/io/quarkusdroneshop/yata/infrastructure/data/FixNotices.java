@@ -13,7 +13,8 @@ public class FixNotices {
     private static final String SELECT = "SELECT n.engine, n.fingerprint, n.reported_by, n.reported_on::text AS "
             + "reported_on, n.note, n.recorded_by, n.recorded_run, f.status, f.last_run, f.detail->>'summary' AS "
             + "summary, f.detail->>'severity' AS severity, f.detail->>'location' AS location, (SELECT max(r.id) FROM "
-            + "run r WHERE r.target = n.target AND r.mode = n.mode) AS latest_run FROM fix_notice n JOIN finding f "
+            + "run r WHERE r.target = n.target AND r.mode = n.mode "
+            + "AND NOT jsonb_exists(coalesce(r.carried, '[]'), n.engine)) AS latest_run FROM fix_notice n JOIN finding f "
             + "ON f.target = n.target AND f.mode = n.mode AND f.engine = n.engine AND f.fingerprint = n.fingerprint "
             + "WHERE n.target = ? AND n.mode = ?";
 

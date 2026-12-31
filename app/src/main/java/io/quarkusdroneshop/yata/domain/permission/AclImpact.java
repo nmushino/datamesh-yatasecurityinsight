@@ -70,7 +70,7 @@ public final class AclImpact {
         return effects;
     }
 
-    private static boolean allowed(List<Acl> acls, String principal, String topic, String operation) {
+    static boolean allowed(List<Acl> acls, String principal, String topic, String operation) {
         var matching = acls.stream().filter(a -> (a.principal().equals(principal) || a.principal().equals("User:*"))
                 && (a.operation().equals(operation) || a.operation().equals("ALL"))
                 && (a.pattern().equals("PREFIXED") ? topic.startsWith(a.name())

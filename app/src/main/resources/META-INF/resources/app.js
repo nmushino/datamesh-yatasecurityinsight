@@ -255,9 +255,12 @@ function screenCards(r) {
     ['WEB-SERVER-VERSION', '版'], ['WEB-ERROR-DISPLAY', 'エラー'], ['WEB-JS-LIB', 'JS部品'], ['WEB-OTHER', 'その他']];
   const verdict = r.verdict;
   const open = r.findings.filter(f => f.diff !== 'resolved').map(f => f.finding);
+  const reported = r.findings.filter(f => f.fix && f.diff !== 'resolved').map(f => f.finding);
   const cell = (screen, check) => {
-    const found = ['HIGH', 'MEDIUM', 'LOW'].find(s => open.some(f => f.checkId === check && f.severity === s && f.location === 'web://' + screen.path));
-    if (found) return h('span', { class: 's ' + found }, SEVERITY[found]);
+    const here = f => f.checkId === check && f.location === 'web://' + screen.path;
+    const found = ['HIGH', 'MEDIUM', 'LOW'].find(s => open.some(f => here(f) && f.severity === s));
+    if (found) return [h('span', { class: 's ' + found }, SEVERITY[found]),
+      reported.some(here) && h('div', { class: 'fixnote' }, '修正の連絡あり')];
     const ran = screen.examined && verdict.checks.some(c => c.id === check && ['PASSED', 'FAILED'].includes(c.status));
     return h('span', { class: 's ' + (ran ? 'OK' : 'NONE'), title: ran ? '指摘なし' : '調べていません' }, ran ? '○' : '−');
   };
@@ -269,8 +272,8 @@ function screenCards(r) {
       h('div', { class: 'matrix' }, table(['画面', ...columns.map(c => c[1])], screens.map(s => [h('span', { class: 'screenname' }, icon(SCREEN), s.path), ...columns.map(c => cell(s, c[0]))]))),
       others.length > 0 && h('div', {}, h('h3', {}, '画面以外の指摘'),
         h('p', { class: 'muted' }, '画面に結び付かないため、上の表には出ません。合否には含まれます。'),
-        table(['重要度', '指摘', '場所'], others.map(f => [badge(f.finding.severity),
-          link(`#finding/${r.id}/${f.engine}/${f.finding.fingerprint}`, f.finding.summary), f.finding.location])))),
+        table(['重要度', '指摘', '場所', '修正の連絡'], others.map(f => [badge(f.finding.severity),
+          link(`#finding/${r.id}/${f.engine}/${f.finding.fingerprint}`, f.finding.summary), f.finding.location, fixMark(f.fix)])))),
     card('画面遷移', h('p', { class: 'muted' }, '画面の中のリンクから作った図です。各画面は1回だけ描きます。ボタンやフォームでの移動は含みません。'),
       h('div', { class: 'legend' }, h('span', { class: 'key seen' }, '調べた画面'), h('span', { class: 'key missed' }, '調べられなかった画面')),
       screenMap(byPath, roots, children))];
@@ -433,6 +436,7 @@ const pages = {
       h('p', { class: 'muted' }, '先に Gangi などで負荷を流してから始めます。「API の試験」に保存した API を、決めた時間くり返し参照し、拒否が続くかを確かめます。負荷はここでは作りません。'),
       form([field('時間 (分、1〜10)', 'minutes', { type: 'number', min: '1', max: '10', value: '3' })], '負荷中の確認を始める',
         v => api(`/targets/${t.name}/under-load`, 'POST', { minutes: Number(v.minutes) }))),
+    me.admin && t.environment === '検証' && t.status === 'ACTIVE' && t.config && t.config.kafka && await KafkaExpectation(t.name),
     card('監査に出す証跡', h('p', { class: 'muted' }, '権限の表の版と承認者、最新の診断で試した組、判定、除外、修正の連絡をまとめた JSON です。値は含みません。'),
       h('div', { class: 'actions' }, h('a', { class: 'button', href: `/api/targets/${t.name}/evidence` }, '証跡をダウンロード'))),
     t.config && card('設定', h('pre', {}, JSON.stringify(t.config, null, 2)),
@@ -732,15 +736,18 @@ const pages = {
 
   async schedules() {
     const [rows, targets] = await Promise.all([api('/schedules'), api('/targets')]);
-    return [title('定期実行'), card(null, table(['対象', '頻度', '時刻', '登録', ''], rows.map(s => [s.target,
+    return [title('定期実行'), card(null, table(['対象', '内容', '頻度', '時刻', '登録', ''], rows.map(s => [s.target,
+      s.scope === 'parts' ? '部品の検査だけ' : 'すべて',
       s.weekday ? '毎週 ' + WEEK[s.weekday] + '曜' : '毎日', s.time, s.created_by,
       button('削除', () => api('/schedules/' + s.id, 'DELETE'), 'danger')])),
-      h('p', { class: 'muted' }, '予定の時刻から1時間以内に始められなければ、見送って通知します。')),
+      h('p', { class: 'muted' }, '予定の時刻から1時間以内に始められなければ、見送って通知します。'),
+      h('p', { class: 'muted' }, '部品の検査だけの回は、画面などの結果を前の回から使います。元の結果が7日以上前になると「判定できない」になります。')),
       (me.admin || me.operator) && card('予定の追加', form([
         choose('対象', 'target', targets.filter(t => t.status === 'ACTIVE').map(t => [t.name, t.name])),
+        choose('内容', 'scope', [['all', 'すべて'], ['parts', '部品の検査だけ']]),
         choose('頻度', 'weekday', [['', '毎日'], ...WEEK.slice(1).map((w, i) => [i + 1, '毎週 ' + w + '曜'])]),
         field('時刻', 'time', { type: 'time', required: true, value: '02:00' })], '追加する',
-        v => api('/schedules', 'POST', { target: v.target, weekday: v.weekday ? Number(v.weekday) : null, time: v.time })))];
+        v => api('/schedules', 'POST', { target: v.target, scope: v.scope, weekday: v.weekday ? Number(v.weekday) : null, time: v.time })))];
   },
 
   async admin(tab = 'rules') {

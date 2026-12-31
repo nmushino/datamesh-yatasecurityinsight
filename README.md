@@ -176,7 +176,6 @@ deploy/dummy.sh up image
 | [診断の実行とレポート](docs/testing.md) | 画面、API、MCP、合否の判定 |
 | [データ基盤の試験](docs/data-platform.md) | Kafka、Postgres、Iceberg、権限の管理 |
 | [設計](docs/design.md) | 全体の設計 |
-| [取り込みの機能の設計](docs/design-import.md) | 今後の機能の案 |
 
 ## 参考リンク
 

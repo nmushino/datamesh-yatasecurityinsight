@@ -143,12 +143,17 @@ public final class Report {
             String key = f.severity() + "\n" + f.checkId() + "\n" + name(f) + "\n" + f.evidence().get("cve");
             groups.computeIfAbsent(key, k -> new Group(f, new ArrayList<>())).places()
                     // 利用者が違う指摘は同じ場所になるので、利用者を添える
-                    .add(new String[] {f.evidence().containsKey("principal")
-                            ? f.location() + " (利用者: " + f.evidence().get("principal") + ")" : f.location(), state});
+                    .add(new String[] {place(f), state});
         }
     }
 
-    private static String name(Finding f) {
+    /** 指摘の詳細の「該当する場所」の書き方。 */
+    public static String place(Finding f) {
+        return f.evidence().containsKey("principal")
+                            ? f.location() + " (利用者: " + f.evidence().get("principal") + ")" : f.location();
+    }
+
+    public static String name(Finding f) {
         StringBuilder name = new StringBuilder(f.summary());
         for (String key : new String[] {"rule", "component", "cve"}) {
             Object value = f.evidence().get(key);
@@ -309,7 +314,10 @@ public final class Report {
                 : out.replace(title, "<h1>" + text(name) + "</h1>\n<p>" + sub + "</p>");
     }
 
-    /** 修正の連絡がある指摘の、表示する時点の状態を足す。行は 重要度、内容、場所、連絡、ひと言、状態。 */
+    /**
+     * 修正の連絡がある指摘の、表示する時点の状態を足し、指摘の所にも印を付ける。
+     * 行は 重要度、内容、場所、連絡、ひと言、状態、見出しの名前 ({@link #name})、該当する場所 ({@link #place})。
+     */
     public static String withFixes(String html, String date, List<String[]> rows) {
         if (rows.isEmpty()) {
             return html;
@@ -318,18 +326,52 @@ public final class Report {
                 .append("<table><tr><th>重要度</th><th>内容</th><th>場所</th><th>連絡</th><th>対応の内容</th><th>状態</th></tr>");
         for (String[] cells : rows) {
             h.append("<tr>");
-            for (int i = 0; i < cells.length; i++) {
+            for (int i = 0; i < Math.min(6, cells.length); i++) {
                 String cell = i == 0 ? SEVERITY.getOrDefault(cells[0], cells[0]) : cells[i];
                 h.append("<td>").append(text(cell)).append("</td>");
             }
             h.append("</tr>");
         }
         h.append("</table>");
+        html = mark(html, rows);
         int at = html.indexOf("<h2>優先して直すもの</h2>");
         if (at < 0) {
             at = html.lastIndexOf("</body>");
         }
         return at < 0 ? html + h : html.substring(0, at) + h + html.substring(at);
+    }
+
+    /** 同じ場所に別の指摘があるので、重要度と名前が同じ指摘の中だけに印を付ける。 */
+    private static String mark(String html, List<String[]> rows) {
+        Map<String, List<String[]>> groups = new LinkedHashMap<>();
+        rows.stream().filter(r -> r.length > 7)
+                .forEach(r -> groups.computeIfAbsent(r[0] + "\n" + r[6], k -> new ArrayList<>()).add(r));
+        for (List<String[]> group : groups.values()) {
+            String name = text(group.get(0)[6]);
+            String head = "<span class=\"tag " + group.get(0)[0] + "\">" + SEVERITY.get(group.get(0)[0]) + "</span>" + name
+                    + "</h3>";
+            int from = html.indexOf(head);
+            if (from < 0) {
+                continue;
+            }
+            int to = html.indexOf("<div class=\"finding", from);
+            to = to < 0 ? html.length() : to;
+            String block = html.substring(from, to);
+            String states = group.stream().map(r -> r[5]).distinct().collect(Collectors.joining("、"));
+            block = block.replace(head, head.replace("</h3>", badge(states + " " + group.size() + " 件") + "</h3>"));
+            for (String[] r : group) {
+                block = block.replace("<td>" + text(r[7]) + "</td>", "<td>" + text(r[7]) + badge(r[5]) + "</td>");
+            }
+            html = html.substring(0, from) + block + html.substring(to);
+            // 優先して直すものの一覧の内容にも付ける
+            html = html.replace("<td>" + name + "</td>", "<td>" + name + badge("修正の連絡あり") + "</td>");
+        }
+        return html;
+    }
+
+    private static String badge(String label) {
+        return " <span style=\"border:1px solid currentColor;border-radius:4px;padding:0 4px;font-size:85%;white-space:nowrap\">"
+                + text(label) + "</span>";
     }
 
     private static void list(StringBuilder h, List<String> items) {

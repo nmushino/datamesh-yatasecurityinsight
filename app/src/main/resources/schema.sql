@@ -122,3 +122,8 @@ CREATE OR REPLACE FUNCTION audit_log_append_only() RETURNS trigger LANGUAGE plpg
   'BEGIN RAISE EXCEPTION ''audit_log is append only''; END';
 CREATE OR REPLACE TRIGGER audit_log_no_change BEFORE UPDATE OR DELETE OR TRUNCATE ON audit_log
   FOR EACH STATEMENT EXECUTE FUNCTION audit_log_append_only();
+-- 定期実行の内容。all はすべて、parts は部品の検査だけ
+ALTER TABLE schedule ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'all';
+ALTER TABLE job ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'all';
+-- この回で調べ直さず、前の結果を使ったエンジン
+ALTER TABLE run ADD COLUMN IF NOT EXISTS carried jsonb;

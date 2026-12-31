@@ -3,6 +3,7 @@ package io.quarkusdroneshop.yata.infrastructure.run;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.quarkusdroneshop.yata.domain.schedule.Cycle;
+import io.quarkusdroneshop.yata.domain.verdict.Carry;
 import io.quarkusdroneshop.yata.domain.verdict.Kind;
 import io.quarkusdroneshop.yata.domain.verdict.Verdict;
 import io.quarkusdroneshop.yata.infrastructure.data.Db;
@@ -56,6 +57,8 @@ public class JobRunner {
 
     @ConfigProperty(name = "yata.webhook-url")
     Optional<String> webhook;
+    @ConfigProperty(name = "yata.mode")
+    String mode;
     @ConfigProperty(name = "yata.public-url")
     String publicUrl;
 
@@ -82,9 +85,10 @@ public class JobRunner {
                     schedules(LocalDateTime.now());
                     Map<String, Object> job = db.first("UPDATE job SET status = 'RUNNING', started_at = now() "
                             + "WHERE id = (SELECT id FROM job WHERE status = 'QUEUED' ORDER BY id LIMIT 1) "
-                            + "RETURNING id, target, requested_by");
+                            + "RETURNING id, target, requested_by, scope");
                     if (job != null) {
-                        execute((Long) job.get("id"), (String) job.get("target"), (String) job.get("requested_by"));
+                        execute((Long) job.get("id"), (String) job.get("target"), (String) job.get("requested_by"),
+                                "parts".equals(job.get("scope")));
                         continue;
                     }
                 }
@@ -102,7 +106,7 @@ public class JobRunner {
         }
     }
 
-    private void execute(long id, String target, String by) {
+    private void execute(long id, String target, String by, boolean partsOnly) {
         running = true;
         try {
             Map<String, Object> row = db.first("SELECT config, ownership_token, approved_by, environment FROM target "
@@ -123,9 +127,16 @@ public class JobRunner {
                 }
             }
             // 負荷中の確認は、頼まれた1回だけ
-            Map<String, Object> load = db.first("DELETE FROM setting WHERE key = ? RETURNING value", "underload:" + target);
+            Map<String, Object> load = partsOnly ? null : db.first("DELETE FROM setting WHERE key = ? RETURNING value", "underload:" + target);
             if (load != null && config.has("api")) {
                 ((ObjectNode) config).putObject("underLoad").put("minutes", Integer.parseInt((String) load.get("value")));
+            }
+            // Kafka の読んでよい人の定義があれば、ACL と突き合わせる
+            if (config.has("kafka")) {
+                Map<String, Object> expected = db.first("SELECT value FROM setting WHERE key = ?", "kafkaexpect:" + target);
+                if (expected != null) {
+                    ((ObjectNode) config).set("kafkaExpect", Db.JSON.readTree((String) expected.get("value")));
+                }
             }
             // 権限の表を確定してある対象は、その版を期待値にする
             Permissions.apply(db, target, config);
@@ -136,8 +147,26 @@ public class JobRunner {
                     ((ObjectNode) config.path("mcp")).set("pins", Db.JSON.readTree((String) pins.get("value")));
                 }
             }
+            // 部品の検査だけの回は、ほかの確認の結果を前の回から持ち越す
+            List<EngineResult> carried = List.of();
+            JsonNode scanned = config;
+            if (partsOnly) {
+                Map<String, Object> previous = db.first("SELECT results FROM run WHERE target = ? AND mode = ? "
+                        + "ORDER BY id DESC LIMIT 1", target, mode);
+                if (previous == null || !config.has("image")) {
+                    progress(id, "> 前の結果かイメージがないので、すべて診断します");
+                } else {
+                    Set<String> configured = new HashSet<>();
+                    config.fieldNames().forEachRemaining(configured::add);
+                    carried = Carry.of(Db.JSON.convertValue(Db.tree(previous.get("results")),
+                            new com.fasterxml.jackson.core.type.TypeReference<List<EngineResult>>() {}), configured);
+                    ObjectNode only = Db.JSON.createObjectNode();
+                    only.set("image", config.get("image"));
+                    scanned = only;
+                }
+            }
             Map<String, byte[]> shots = new LinkedHashMap<>();
-            List<EngineResult> results = engines.run(target, config, (String) row.get("ownership_token"),
+            List<EngineResult> results = engines.run(target, scanned, (String) row.get("ownership_token"),
                     (String) row.get("approved_by"), stage -> {
                         // 「! 」で始まる行は、通知にも出す。同じ文は一度だけ
                         if (stage.startsWith("! ")) {
@@ -180,9 +209,16 @@ public class JobRunner {
             }
             Integer before = coverage(target);
             Set<String> reachBefore = reached(target);
-            Evaluator.Evaluation evaluation = evaluator.evaluate(target, kinds, all);
+            Evaluator.Evaluation evaluation = evaluator.evaluate(target, kinds, all, carried);
+            // 通知と件数は、持ち越した分も合わせて数える
+            all.addAll(carried);
             // 画面キャプチャは、対象ごとに最新の1回分だけ残す
-            db.update("DELETE FROM screenshot WHERE run_id IN (SELECT id FROM run WHERE target = ?)", target);
+            if (carried.isEmpty()) {
+                db.update("DELETE FROM screenshot WHERE run_id IN (SELECT id FROM run WHERE target = ?)", target);
+            } else {
+                db.update("UPDATE screenshot SET run_id = ? WHERE run_id IN (SELECT id FROM run WHERE target = ?)",
+                        evaluation.run(), target);
+            }
             shots.forEach((path, png) -> db.update("INSERT INTO screenshot (run_id, path, png) VALUES (?, ?, ?)",
                     evaluation.run(), path, png));
             finish(id, "DONE", null, evaluation.run());
@@ -226,7 +262,7 @@ public class JobRunner {
     }
 
     private void schedules(LocalDateTime now) {
-        for (Map<String, Object> s : db.query("SELECT id, target, weekday, time, last_date FROM schedule "
+        for (Map<String, Object> s : db.query("SELECT id, target, weekday, time, last_date, scope FROM schedule "
                 + "WHERE enabled")) {
             Integer day = (Integer) s.get("weekday");
             Cycle cycle = new Cycle(day == null ? null : DayOfWeek.of(day), LocalTime.parse((String) s.get("time")));
@@ -238,9 +274,10 @@ public class JobRunner {
             db.update("UPDATE schedule SET last_date = ? WHERE id = ?", Date.valueOf(now.toLocalDate()), s.get("id"));
             String target = (String) s.get("target");
             if (state == Cycle.State.DUE) {
-                db.update("INSERT INTO job (target, requested_by, status) SELECT ?, '定期実行', 'QUEUED' "
-                        + "WHERE NOT EXISTS (SELECT 1 FROM job WHERE target = ? AND status IN ('QUEUED', 'RUNNING'))",
-                        target, target);
+                // すべての診断が待っていれば、部品の検査は足さない。部品の検査だけが待っていても、すべての診断は足す
+                db.update("INSERT INTO job (target, requested_by, status, scope) SELECT ?, '定期実行', 'QUEUED', ? "
+                        + "WHERE NOT EXISTS (SELECT 1 FROM job WHERE target = ? AND status IN ('QUEUED', 'RUNNING') "
+                        + "AND scope IN ('all', ?))", target, s.get("scope"), target, s.get("scope"));
             } else if (last != null) {
                 notify(target, target + ": 定期実行を見送りました", null);
             }

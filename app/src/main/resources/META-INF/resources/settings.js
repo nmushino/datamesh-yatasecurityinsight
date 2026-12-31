@@ -85,7 +85,14 @@ const Editor = (() => {
     };
     const toggle = check(names[kind] + 'を使う (検証環境だけ)', used, v => { used = v; draw(); });
     draw();
-    return { toggle, node: root, value: () => used ? config : null };
+    // 一覧の取り込み。足した表は「誰も読んではいけない」になるので、読んでよい役割を選び直す
+    const add = found => {
+      const tables = config.tables || (config.tables = []);
+      found.filter(n => !tables.some(t => t.name === n)).forEach(name => tables.push({ name, pii: false, read: [] }));
+      used = true;
+      draw();
+    };
+    return { toggle, add, node: root, value: () => used ? config : null };
   }
 
   // 画面、イメージ、Kafka の設定。入力欄にない項目 (画面キャプチャ、調べる時間など) は残す
@@ -157,7 +164,12 @@ pages.settings = async function (name) {
   }, 'primary'))));
   if (t.environment === '検証') {
     const parts = Editor.kinds.map(kind => [kind, Editor.section(kind, t.config[kind])]);
-    out.push(card('データ基盤と MCP の試験', ...Editor.layout(parts),h('p', { class: 'muted' }, '権限の表を確定してある対象は、表の読み書きはその版を使います。列と行の制限は、ここの指定を使います。'),
+    out.push(card('データ基盤と MCP の試験', ...Editor.layout(parts),
+      t.config.iceberg && h('div', { class: 'actions' }, h('button', { type: 'button', onclick: act(async () => {
+        const found = await api(`/targets/${t.name}/iceberg-tables`);
+        parts.find(p => p[0] === 'iceberg')[1].add(found);
+        say(translated('表を足しました。読んでよい役割を選んでから保存してください'));
+      }, false) }, 'Iceberg のカタログから表を読み込む')),h('p', { class: 'muted' }, '権限の表を確定してある対象は、表の読み書きはその版を使います。列と行の制限は、ここの指定を使います。'),
         h('div', { class: 'actions' }, button('試験の設定を保存', async () => {
           await api(`/admin/targets/${t.name}/config`, 'PUT',
             Object.fromEntries(parts.map(([kind, part]) => [kind, part.value()])));
@@ -212,4 +224,24 @@ const Imports = async name => {
     saved.sarifref && h('div', {}, h('h3', {}, '参考の指摘 (合否に入れていません)'),
       table(['重要度', '指摘', '場所'], saved.sarifref.list.map(f => [badge(f.severity), f.summary, f.location])),
       h('div', { class: 'actions' }, button('参考の指摘を消す', async () => { await api(`/admin/targets/${name}/imports/sarif`, 'DELETE'); }, 'danger'))));
+};
+
+// Kafka の読んでよい人の定義。ACL と突き合わせる
+const KafkaExpectation = async name => {
+  const saved = await api(`/targets/${name}/kafka-expectation`);
+  const file = h('input', { type: 'file', accept: '.yaml,.yml', 'aria-label': '定義のファイル' });
+  const list = h('p', { class: 'muted' });
+  return card('Kafka の ACL の突き合わせ',
+    h('p', { class: 'muted' }, '読んでよい人の定義 (YAML) を取り込むと、次の診断から ACL と突き合わせます。接続して読み書きは試しません。'),
+    saved.defined.length > 0 && h('p', {}, `定義したトピック: ${saved.defined.join('、')}`),
+    h('label', {}, '定義のファイル', file), list,
+    h('div', { class: 'actions' }, button('定義を取り込む', async () => {
+      if (!file.files.length) throw new Error('取り込むファイルを指定してください');
+      await api(`/targets/${name}/kafka-expectation`, 'PUT', { content: await file.files[0].text() });
+    }, 'primary'),
+      h('button', { type: 'button', onclick: act(async () => {
+        const topics = await api(`/targets/${name}/kafka-topics`);
+        list.textContent = translated('クラスタのトピック: ') + topics.join('、');
+      }, false) }, 'クラスタのトピックを読み込む'),
+      saved.defined.length > 0 && button('定義を取り消す', async () => { await api(`/targets/${name}/kafka-expectation`, 'DELETE'); }, 'danger')));
 };

@@ -140,3 +140,19 @@ assets:
 - Omitting `writers` means nobody may write. Writers must also be listed in `readers`.
 - Tables not in the definition keep their current setting. Files with unknown keys are refused.
 - You choose the file on the screen. Yata does not read a Git repository by itself.
+
+## Listing resources, and comparing Kafka ACLs
+
+- **Iceberg**: "Load tables from the Iceberg catalog" on the target's edit screen adds table names (owned verification targets only). Permissions are not read. Added tables have no allowed roles; choose them before saving.
+- **Kafka**: import a definition of who may read under "Compare Kafka ACLs" on the target. From the next scan, ACLs are compared with it as `KAFKA-AUTHZ-MATRIX`. Nothing is read or written.
+
+```yaml
+principals:          # name in the definition: Kafka principal
+  shop: User:shop-app
+assets:
+  - name: orders
+    readers: [shop]
+    writers: [shop]
+```
+
+An ACL that the definition does not allow is High; a missing ACL for an allowed user is Low. While any topic has no definition, the check is not passed. Group ACLs, `super.users` and the no-ACL setting are not considered.

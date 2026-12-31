@@ -120,6 +120,33 @@ public final class IcebergScan {
         }
     }
 
+    /** カタログの表の名前 (名前空間.表)。所有を確認してから、一覧だけを読む。権限は読まない。 */
+    public static List<String> tables(Config config, String ownerToken, Function<String, String> env)
+            throws IOException, InterruptedException {
+        check(config, ownerToken, env);
+        String token = env.apply(config.roles().get(0).tokenEnv());
+        String v1 = config.baseUrl().replaceAll("/+$", "") + "/v1/"
+                + (config.prefix() == null || config.prefix().isEmpty() ? "" : config.prefix() + "/");
+        try (HttpClient client = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY)
+                .connectTimeout(Duration.ofSeconds(5)).build()) {
+            List<String> tables = new ArrayList<>();
+            var spaces = get(client, v1 + "namespaces", token);
+            require(spaces.statusCode() == 200, "名前空間の一覧を読めません (状態 " + spaces.statusCode() + ")");
+            for (var space : JSON.readTree(spaces.body()).path("namespaces")) {
+                String name = space.path(0).asText();
+                if (!name.matches("[A-Za-z0-9_-]{1,100}")) {
+                    continue;
+                }
+                var listed = get(client, v1 + "namespaces/" + name + "/tables", token);
+                require(listed.statusCode() == 200, "表の一覧を読めません (状態 " + listed.statusCode() + ")");
+                JSON.readTree(listed.body()).path("identifiers")
+                        .forEach(t -> tables.add(name + "." + t.path("name").asText()));
+                require(tables.size() <= 500, "表が多すぎます");
+            }
+            return tables;
+        }
+    }
+
     /** 接続と所有の確認だけを行う。問題があれば例外。 */
     public static void check(Config config, String ownerToken, Function<String, String> env)
             throws IOException, InterruptedException {

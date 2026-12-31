@@ -53,7 +53,7 @@ public class Api {
 
     public record Question(String fingerprint) {}
 
-    public record Schedule(String target, Integer weekday, String time) {}
+    public record Schedule(String target, Integer weekday, String time, String scope) {}
 
     private final Db db;
     private final Caller caller;
@@ -405,7 +405,9 @@ public class Api {
                 if (n != null) {
                     rows.add(new String[] {(String) n.get("severity"), (String) n.get("summary"),
                             (String) n.get("location"), n.get("reported_on") + " " + n.get("reported_by"),
-                            (String) n.get("note"), (String) n.get("label")});
+                            (String) n.get("note"), (String) n.get("label"),
+                            Report.name(Db.JSON.convertValue(item.path("finding"), io.quarkusdroneshop.yata.model.Finding.class)),
+                            Report.place(Db.JSON.convertValue(item.path("finding"), io.quarkusdroneshop.yata.model.Finding.class))});
                 }
             }
         }
@@ -652,11 +654,20 @@ public class Api {
         if (s.weekday() != null) {
             DayOfWeek.of(s.weekday());
         }
+        String scope = s.scope() == null ? "all" : s.scope();
+        if (!List.of("all", "parts").contains(scope)) {
+            throw new BadRequestException("内容が不正です");
+        }
+        if (scope.equals("parts") && db.first("SELECT 1 FROM target WHERE name = ? AND config -> 'image' IS NOT NULL",
+                s.target()) == null) {
+            throw new BadRequestException("部品の検査は、イメージのある対象だけです");
+        }
         // 予定の時刻を過ぎた日に登録しても、その回は実行も見送りの通知もしない
         LocalDate last = time.isBefore(LocalTime.now()) ? LocalDate.now() : LocalDate.now().minusDays(1);
-        db.update("INSERT INTO schedule (target, weekday, time, last_date, created_by) VALUES (?, ?, ?, ?, ?)",
-                s.target(), s.weekday(), time.toString(), Date.valueOf(last), caller.name());
-        db.audit(caller.name(), "定期実行の登録", s.target(), time.toString());
+        db.update("INSERT INTO schedule (target, weekday, time, last_date, created_by, scope) "
+                + "VALUES (?, ?, ?, ?, ?, ?)",
+                s.target(), s.weekday(), time.toString(), Date.valueOf(last), caller.name(), scope);
+        db.audit(caller.name(), "定期実行の登録", s.target(), time + (scope.equals("parts") ? " 部品の検査" : ""));
     }
 
     @DELETE
