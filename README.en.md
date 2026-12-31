@@ -48,7 +48,17 @@ See [Why we built it](docs/why.en.md) for details.
 | AI assessment and drafts (optional) | Ollama or similar on the same Mac |
 | Tests of the screen logic | Node.js 18 or later |
 
-There is no procedure for deploying to OpenShift yet.
+### Red Hat products and tools
+
+No Red Hat subscription is needed to run it locally. This is where they apply and what has been verified.
+
+| Product or tool | Used for | Status |
+|---|---|---|
+| [Red Hat Universal Base Image (UBI) 9](https://catalog.redhat.com/software/base-images) | Web dummies (`ubi9/python-312`), the Tekton task | Verified for the dummies. No login needed to pull |
+| `roxctl` of [Red Hat Advanced Cluster Security (RHACS)](https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_security_for_kubernetes) | Import results of `roxctl image scan --output json` | Optional. Command only; not from the screen |
+| [OpenShift Pipelines](https://docs.redhat.com/en/documentation/red_hat_openshift_pipelines) (Tekton) | CI gate (`deploy/ci/tekton-task.yaml`) | Optional. Not tried on a cluster |
+| [Streams for Apache Kafka](https://docs.redhat.com/en/documentation/red_hat_streams_for_apache_kafka) | Target of the Kafka tests | Verified with local Apache Kafka, not with the product |
+| [OpenShift](https://docs.redhat.com/en/documentation/openshift_container_platform) | Platform running the targets | There is no procedure for deploying Yata yet |
 
 ## What is checked in a data mesh
 

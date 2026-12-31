@@ -48,7 +48,17 @@ Web、API、データ基盤 (Kafka、Postgres、Iceberg) の弱点を、公開�
 | AI の評価と下書き (任意) | この Mac の中の Ollama など |
 | 画面の中の判定のテスト | Node.js 18 以降 |
 
-OpenShift への配備の手順は、まだありません。
+### Red Hat の製品・ツール
+
+手元で動かすのに、Red Hat のサブスクリプションは必要ありません。次は、使える場面と、確かめた範囲です。
+
+| 製品・ツール | 使う所 | 状況 |
+|---|---|---|
+| [Red Hat Universal Base Image (UBI) 9](https://catalog.redhat.com/software/base-images) | Web のダミー (`ubi9/python-312`)、Tekton のタスク | ダミーは確認済み。取得にログインは不要 |
+| [Red Hat Advanced Cluster Security (RHACS)](https://docs.redhat.com/ja/documentation/red_hat_advanced_cluster_security_for_kubernetes) の `roxctl` | `roxctl image scan --output json` の結果を取り込む | 任意。コマンドだけで、画面からは取り込めません |
+| [OpenShift Pipelines](https://docs.redhat.com/ja/documentation/red_hat_openshift_pipelines) (Tekton) | CI の合否 (`deploy/ci/tekton-task.yaml`) | 任意。クラスタでは未確認 |
+| [Streams for Apache Kafka](https://docs.redhat.com/ja/documentation/red_hat_streams_for_apache_kafka) | Kafka の試験の対象 | 手元の Apache Kafka で確認。製品では未確認 |
+| [OpenShift](https://docs.redhat.com/ja/documentation/openshift_container_platform) | 診断の対象を動かす基盤 | Yata を配備する手順は、まだありません |
 
 ## データメッシュで調べる範囲
 
