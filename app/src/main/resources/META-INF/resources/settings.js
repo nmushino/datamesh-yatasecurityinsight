@@ -178,13 +178,13 @@ const Editor = (() => {
   }
 
   // ボタンで入力欄を切り替える。隠した欄の内容も残るので、切り替えても消えない
-  function tabs(panels) {
-    let chosen = sessionStorage.getItem('settings.tab');
+  function tabs(panels, key = 'settings.tab') {
+    let chosen = sessionStorage.getItem(key);
     if (!panels[chosen]) chosen = Object.keys(panels)[0];
     const bodies = Object.entries(panels).map(([name, content]) => [name, h('div', { class: 'tab-body' }, content)]);
     const buttons = bodies.map(([name]) => [name, h('button', { type: 'button', onclick: () => show(name) }, translated(name))]);
     const show = name => {
-      sessionStorage.setItem('settings.tab', name);
+      sessionStorage.setItem(key, name);
       bodies.forEach(([n, b]) => { b.hidden = n !== name; });
       buttons.forEach(([n, b]) => { b.classList.toggle('selected', n === name); b.setAttribute('aria-pressed', String(n === name)); });
     };
@@ -260,7 +260,7 @@ const Imports = async name => {
   const saved = await api(`/admin/targets/${name}/imports`);
   const file = accept => h('input', { type: 'file', accept, 'aria-label': '結果のファイル' });
   const date = label => h('input', { type: 'date', 'aria-label': label });
-  const block = (kind, heading, help, picker, fields, body) => h('div', {}, h('h3', {}, heading), h('p', { class: 'muted' }, help),
+  const block = (kind, help, picker, fields, body) => h('div', {}, h('p', { class: 'muted' }, help, ' 取り込んだ結果は、次の診断から判定とレポートに入ります。'),
     saved[kind] && h('p', {}, `取り込み済み: 検査した時刻 ${time(saved[kind].startedAt)}、指摘 ${saved[kind].findings} 件`),
     h('div', { class: 'grid' }, h('label', {}, '結果のファイル', picker), fields),
     h('div', { class: 'actions' }, button('取り込む', async () => {
@@ -273,17 +273,18 @@ const Imports = async name => {
   const scap = file('.xml'), rox = file('.json'), sarif = file('.sarif,.json'), sarifDay = date('検査した日'),
     counted = h('input', { type: 'checkbox', checked: !!saved.sarif }), digest = h('input', { placeholder: 'sha256:…' });
   const scanned = date('検査した日'), feed = date('脆弱性情報の日付');
-  return card('外部の検査の結果', h('p', {}, '取り込んだ結果は、次の診断から判定とレポートに入ります。'),
-    block('openscap', 'OpenSCAP', 'oscap や Compliance Operator の結果 (XCCDF の results か ARF)', scap, [], () => ({})),
-    block('rhacs', 'Red Hat Advanced Cluster Security', 'roxctl image scan --output json の出力', rox,
+  return {
+    OpenSCAP: block('openscap', 'oscap や Compliance Operator の結果 (XCCDF の results か ARF)', scap, [], () => ({})),
+    RHACS: block('rhacs', 'Red Hat Advanced Cluster Security の roxctl image scan --output json の出力', rox,
       [h('label', {}, 'イメージの sha256', digest), h('label', {}, '検査した日', scanned), h('label', {}, '脆弱性情報の日付', feed)],
       () => ({ digest: digest.value, scannedOn: scanned.value, feedDate: feed.value })),
-    block('sarif', '他の道具 (SARIF)', 'SARIF 2.1.0 のファイル。指摘の本文とコードの抜き出しは読みません。', sarif,
+    SARIF: [block('sarif', '他の道具の SARIF 2.1.0 のファイル。指摘の本文とコードの抜き出しは読みません。', sarif,
       [h('label', {}, '検査した日', sarifDay), h('label', { class: 'pick' }, counted, '合否に入れる (入れない場合は参考の表示だけ)')],
       () => ({ scannedOn: sarifDay.value, count: counted.checked })),
     saved.sarifref && h('div', {}, h('h3', {}, '参考の指摘 (合否に入れていません)'),
       table(['重要度', '指摘', '場所'], saved.sarifref.list.map(f => [badge(f.severity), f.summary, f.location])),
-      h('div', { class: 'actions' }, button('参考の指摘を消す', async () => { await api(`/admin/targets/${name}/imports/sarif`, 'DELETE'); }, 'danger'))));
+      h('div', { class: 'actions' }, button('参考の指摘を消す', async () => { await api(`/admin/targets/${name}/imports/sarif`, 'DELETE'); }, 'danger')))]
+  };
 };
 
 // Kafka の読んでよい人の定義。ACL と突き合わせる

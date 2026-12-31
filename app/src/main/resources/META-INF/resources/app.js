@@ -572,9 +572,8 @@ const pages = {
     t.config.postgres && card('権限の設定', h('p', { class: 'muted' }, '役割ごとに読んでよい表を決めて、診断の期待値にします。'),
       h('p', {}, link('#permissions/' + t.name, '権限の表を開く'))),
     card('これまでの結果', reportTable(t.runs, (await api('/jobs')).filter(j => j.target === t.name), false)),
-    me.admin && await dependencyCard(t.name),
-    // 外部の検査の結果は、一番下に置く
-    me.admin && await Imports(t.name)];
+    // 診断に足すファイルは、一番下の1つの枠にまとめる
+    me.admin && await filesCard(t.name)];
   },
 
   async crawl(id) {
@@ -1102,6 +1101,12 @@ const libraryCard = async r => {
 };
 
 // 依存関係のファイル (ロックファイル、SBOM) と VEX の登録。次の診断から使う
+const filesCard = async name => {
+  const box = Editor.tabs({ ...await dependencyCard(name), ...await Imports(name) }, 'files.tab');
+  box.prepend(h('h2', {}, '診断に足すファイルと結果'));
+  return box;
+};
+
 const dependencyCard = async name => {
   const saved = await api(`/admin/targets/${name}/dependencies`);
   const upload = (label, accept, path) => h('label', {}, label, h('input', { type: 'file', accept, onchange: act(async e => {
@@ -1111,19 +1116,17 @@ const dependencyCard = async name => {
     await render();
   }) }));
   const remove = path => button('登録を消す', async () => { await api(`/admin/targets/${name}/${path}`, 'DELETE'); await render(); }, 'danger');
-  return card('依存関係と VEX',
-    h('p', { class: 'muted' }, 'pom.xml、package-lock.json、requirements.txt などのロックファイルか、SBOM (.cdx.json、.spdx.json) を登録すると、次の診断で脆弱性を調べます。requirements.txt は書いてある部品だけで、間接の依存は分かりません。'),
-    h('p', {}, saved.files.length ? saved.files.join('、') : h('span', { class: 'muted' }, 'まだありません')),
-    upload('ファイルを足す', '.xml,.json,.txt,.lock,.lockfile,.mod,.yaml', 'dependencies'),
-    saved.files.length > 0 && h('div', { class: 'actions' }, remove('dependencies')),
-    h('p', { class: 'muted' }, 'VEX で「影響なし」などと申告された脆弱性は、指摘から外し、外した件数を確認の一覧に出します。'),
-    h('p', {}, saved.vex ? 'VEX を登録しています' : h('span', { class: 'muted' }, 'VEX はありません')),
-    upload('VEX を登録する', '.json', 'vex'),
-    saved.vex && h('div', { class: 'actions' }, remove('vex')),
-    h('p', { class: 'muted' }, '検証環境の画面の対象は、OpenAPI (JSON) を登録すると、参照 (GET) の API を境界の値や型の違う値で呼びます。「API の試験」に役割があれば、最初の役割でログインします。'),
-    h('p', {}, saved.openapi ? 'API の仕様を登録しています' : h('span', { class: 'muted' }, 'API の仕様はありません')),
-    upload('API の仕様を登録する', '.json', 'openapi'),
-    saved.openapi && h('div', { class: 'actions' }, remove('openapi')));
+  const panel = (help, state, label, accept, path, registered) => h('div', {}, h('p', { class: 'muted' }, help),
+    h('p', {}, state), upload(label, accept, path), registered && h('div', { class: 'actions' }, remove(path)));
+  const none = text => h('span', { class: 'muted' }, text);
+  return {
+    依存ファイル: panel('pom.xml、package-lock.json、requirements.txt などのロックファイルか、SBOM (.cdx.json、.spdx.json) を登録すると、次の診断で脆弱性を調べます。requirements.txt は書いてある部品だけで、間接の依存は分かりません。',
+      saved.files.length ? saved.files.join('、') : none('まだありません'), 'ファイルを足す', '.xml,.json,.txt,.lock,.lockfile,.mod,.yaml', 'dependencies', saved.files.length > 0),
+    VEX: panel('VEX で「影響なし」などと申告された脆弱性は、指摘から外し、外した件数を確認の一覧に出します。',
+      saved.vex ? 'VEX を登録しています' : none('VEX はありません'), 'VEX を登録する', '.json', 'vex', saved.vex),
+    'API の仕様': panel('検証環境の画面の対象は、OpenAPI (JSON) を登録すると、参照 (GET) の API を境界の値や型の違う値で呼びます。「API の試験」に役割があれば、最初の役割でログインします。',
+      saved.openapi ? 'API の仕様を登録しています' : none('API の仕様はありません'), 'API の仕様を登録する', '.json', 'openapi', saved.openapi)
+  };
 };
 
 // 悪用が確認された脆弱性 (KEV) と EPSS のファイルを読み込む。Yata は外から取得しない
