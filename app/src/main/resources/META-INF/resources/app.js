@@ -162,15 +162,25 @@ function harInput(fields) {
 }
 
 // 診断の前に、届くか、ログインできるか、所有確認の値があるかを確かめる
-function checkCard(t) {
-  if (!['web', 'mcp', 'postgres', 'iceberg'].some(k => t.config[k])) return null;
+function toolsCard(t, me) {
   const out = h('div');
-  return card('接続の確認', h('div', { class: 'actions' }, h('button', { type: 'button', onclick: act(async () => {
-    const items = await api(`/targets/${encodeURIComponent(t.name)}/check`, 'POST');
-    out.replaceChildren(table(['項目', '状態', '内容'], items.map(i => [i.item,
-      h('span', { class: 's ' + (i.ok ? 'OK' : 'HIGH') }, i.ok ? '問題なし' : '問題あり'), i.message])));
-    translate(out);
-  }, false) }, '接続を確かめる')), out);
+  const check = me.admin && t.status === 'ACTIVE' && ['web', 'mcp', 'postgres', 'iceberg'].some(k => t.config[k]);
+  const load = t.environment === '検証' && t.config && t.config.web && (me.admin || me.operator);
+  const minutes = load && h('input', { type: 'number', min: '1', max: '10', value: '3', 'aria-label': translated('時間 (分、1〜10)') });
+  return card('確認と証跡', h('div', { class: 'actions tools' },
+    check && h('button', { type: 'button', onclick: act(async () => {
+      const items = await api(`/targets/${encodeURIComponent(t.name)}/check`, 'POST');
+      out.replaceChildren(table(['項目', '状態', '内容'], items.map(i => [i.item,
+        h('span', { class: 's ' + (i.ok ? 'OK' : 'HIGH') }, i.ok ? '問題なし' : '問題あり'), i.message])));
+      translate(out);
+    }, false) }, '接続を確かめる'),
+    load && h('span', { class: 'load' }, h('label', {}, '時間 (分)', minutes),
+      h('button', { type: 'button', onclick: act(() => api(`/targets/${t.name}/under-load`, 'POST', { minutes: Number(minutes.value) })) },
+        '負荷中の確認を始める')),
+    h('a', { class: 'button', href: `/api/targets/${t.name}/evidence` }, '証跡をダウンロード')),
+  load && h('p', { class: 'muted' }, '負荷中の確認: 先に Gangi などで負荷を流してから始めます。「API の試験」に保存した API を、決めた時間くり返し参照し、拒否が続くかを確かめます。負荷はここでは作りません。'),
+  h('p', { class: 'muted' }, '証跡: 権限の表の版と承認者、最新の診断で試した組、判定、除外、修正の連絡をまとめた JSON です。値は含みません。'),
+  out);
 }
 
 // 到達の一覧: 行が資源、列が役割。期待と違う行を上に出す
@@ -555,18 +565,12 @@ const pages = {
       })), h('p', { class: 'muted' }, t.config.web.screenshots
         ? '撮ります。画像には画面の値がそのまま写ります。担当者と管理者だけが見られ、最新の1回分を残します。'
         : '撮りません。画像には画面の値がそのまま写るため、テスト用のデータを使う検証環境だけで撮れます。')))),
-    me.admin && t.status === 'ACTIVE' && checkCard(t),
+    toolsCard(t, me),
     me.admin && t.status === 'ACTIVE' && t.environment === '検証' && t.config.kafka && aclCard(t),
     me.admin && t.status === 'ACTIVE' && t.environment === '検証' && (t.config.postgres || t.config.iceberg)
       && revocationCard(t),
     t.config.postgres && card('権限の設定', h('p', { class: 'muted' }, '役割ごとに読んでよい表を決めて、診断の期待値にします。'),
       h('p', {}, link('#permissions/' + t.name, '権限の表を開く'))),
-    t.environment === '検証' && t.config && t.config.web && (me.admin || me.operator) && card('負荷中の確認',
-      h('p', { class: 'muted' }, '先に Gangi などで負荷を流してから始めます。「API の試験」に保存した API を、決めた時間くり返し参照し、拒否が続くかを確かめます。負荷はここでは作りません。'),
-      form([field('時間 (分、1〜10)', 'minutes', { type: 'number', min: '1', max: '10', value: '3' })], '負荷中の確認を始める',
-        v => api(`/targets/${t.name}/under-load`, 'POST', { minutes: Number(v.minutes) }))),
-    card('監査に出す証跡', h('p', { class: 'muted' }, '権限の表の版と承認者、最新の診断で試した組、判定、除外、修正の連絡をまとめた JSON です。値は含みません。'),
-      h('div', { class: 'actions' }, h('a', { class: 'button', href: `/api/targets/${t.name}/evidence` }, '証跡をダウンロード'))),
     card('これまでの結果', reportTable(t.runs, (await api('/jobs')).filter(j => j.target === t.name), false)),
     me.admin && await dependencyCard(t.name),
     // 外部の検査の結果は、一番下に置く
