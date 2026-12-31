@@ -236,18 +236,36 @@ const testPages = {
     const input = (row, key, label) => h('input', { type: 'datetime-local', value: row[key], 'aria-label': label,
       onchange: e => { row[key] = e.target.value; draw(); } });
     const out = h('div', {});
+    // 画面とログインで済む3つは、ボタンで起こせる
+    const probes = ['urls', 'forbidden', 'login'];
+    const targets = me.admin ? (await api('/targets')).filter(t => t.status === 'ACTIVE' && t.environment === '検証') : [];
+    const picker = h('select', { 'aria-label': '試す対象', onchange: e => sessionStorage.setItem('detection.target', e.target.value) },
+      targets.map(t => h('option', { value: t.name, selected: t.name === sessionStorage.getItem('detection.target') ? true : null }, t.name)));
+    const local = iso => { const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+    const probe = i => h('button', { type: 'button', onclick: async e => {
+      if (!confirm(translated(`${picker.value} で「${actions[i]}」を実際に起こします。監視の担当者に伝えましたか。`))) return;
+      e.target.disabled = true;
+      say(translated('試しています'));
+      try {
+        const done = await api('/detection/probe', 'POST', { target: picker.value, action: probes[i] });
+        state.rows[i] = { start: local(done.started), alerted: '', responded: '' };
+        await api('/detection', 'PUT', { state });
+        await render();
+        say(translated(done.summary));
+      } catch (error) { e.target.disabled = false; say(error.message); }
+    } }, '試す');
     const draw = () => out.replaceChildren(table(['探る動き', '試した時刻', '警告の時刻', '対応を始めた時刻', '判定'],
       actions.map((a, i) => { const row = state.rows[i]; const [cls, text] = judge(row);
-        return [a, input(row, 'start', a + ' 試した時刻'), input(row, 'alerted', a + ' 警告の時刻'),
+        return [targets.length && probes[i] ? h('div', { class: 'probe' }, h('span', {}, a), probe(i)) : a, input(row, 'start', a + ' 試した時刻'), input(row, 'alerted', a + ' 警告の時刻'),
           input(row, 'responded', a + ' 対応の時刻'), h('span', { class: 's ' + cls }, text)]; })));
     draw();
     const target = (key, label) => h('label', {}, label, h('input', { type: 'number', min: '1', value: state[key],
       onchange: e => { state[key] = Number(e.target.value) || state[key]; draw(); } }));
     const save = me.admin || me.operator;
     return [card('目標の時間 (分)', h('div', { class: 'grid' }, target('alert', '警告まで'), target('respond', '対応まで')),
-        h('p', { class: 'muted' }, '試すのは検証環境で、時間と範囲を関係者に伝えてから行います。時刻は手で記録します。警告の自動の取り込みはありません。'),
+        h('p', { class: 'muted' }, '試すのは検証環境で、時間と範囲を関係者に伝えてから行います。「試す」は試した時刻を自動で入れて保存します。ほかの時刻は手で記録します。警告の自動の取り込みはありません。'),
         saved.saved_by && h('p', { class: 'muted' }, `保存: ${saved.saved_by}`)),
-      card('探る動きごとの結果', out, save && h('div', { class: 'actions' }, button('保存する', async () => { await api('/detection', 'PUT', { state }); }, 'primary')))];
+      card('探る動きごとの結果', targets.length ? h('label', { class: 'under' }, '試す対象', picker) : null, out, save && h('div', { class: 'actions' }, button('保存する', async () => { await api('/detection', 'PUT', { state }); }, 'primary')))];
   },
 
   async openapi() {

@@ -275,3 +275,5 @@ fieldset.part .url-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-sta
 .weak-api li>.s{flex:none;min-width:2.6em;text-align:center}.weak-api li>span:nth-child(2){flex:1 1 260px}
 .weak-api .roles{display:flex;gap:6px}.weak-api .roles span{font-size:12px;padding:1px 8px;border-radius:999px;background:#eef1f5;color:#41516a}
 .gap{margin-top:14px}
+.probe{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:11em}.probe button{padding:4px 14px}
+label.under{margin-bottom:20px}

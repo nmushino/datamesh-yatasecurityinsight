@@ -1,5 +1,10 @@
 package io.quarkusdroneshop.yata.infrastructure.web;
 
+import java.time.temporal.ChronoUnit;
+import java.time.OffsetDateTime;
+import java.io.IOException;
+import io.quarkusdroneshop.yata.infrastructure.engine.DetectionProbe;
+import io.quarkusdroneshop.yata.infrastructure.engine.AuthzProbe;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.quarkusdroneshop.yata.domain.access.Access;
 import io.quarkusdroneshop.yata.domain.report.Report;
@@ -546,6 +551,63 @@ public class Api {
             m.forEach((k, v) -> result.put(String.valueOf(k), v));
         }
         return result;
+    }
+
+    /** 監視が気づくはずの動きを起こす。承認された検証環境の対象だけ。 */
+    @POST
+    @Path("/detection/probe")
+    public Map<String, Object> probeDetection(Map<String, Object> body) throws InterruptedException {
+        caller.admin();
+        String name = String.valueOf(body.get("target"));
+        String action = String.valueOf(body.get("action"));
+        Map<String, Object> target = caller.target(name);
+        if (!"検証".equals(target.get("environment")) || !"ACTIVE".equals(target.get("status"))) {
+            throw new BadRequestException("検知の試験は、承認された検証環境の対象だけで試せます");
+        }
+        if (db.stopped()) {
+            throw new BadRequestException("緊急停止中です");
+        }
+        var web = Db.tree(target.get("config")).path("web");
+        if (!web.has("baseUrl")) {
+            throw new BadRequestException("画面の診断をする対象を選びます");
+        }
+        String base = web.path("baseUrl").asText();
+        String token = (String) target.get("ownership_token");
+        var authz = saved("authz:" + name).path("plan");
+        var apitest = saved("apitest:" + name).path("plan");
+        String started = OffsetDateTime.now().truncatedTo(ChronoUnit.SECONDS).toString();
+        String summary;
+        try {
+            if ("urls".equals(action)) {
+                List<String> paths = new ArrayList<>();
+                paths.add(web.path("startPath").asText("/"));
+                web.path("screens").forEach(p -> paths.add(p.asText()));
+                authz.path("pages").forEach(p -> paths.add(p.path("path").asText()));
+                summary = DetectionProbe.manyPages(base, token, paths);
+            } else if ("forbidden".equals(action)) {
+                if (!authz.has("pages")) {
+                    throw new BadRequestException("先に「権限の比較」で、期待する権限を保存します");
+                }
+                summary = DetectionProbe.forbiddenPages(base, token,
+                        Db.JSON.convertValue(authz, AuthzProbe.Plan.class), System::getenv);
+            } else if ("login".equals(action)) {
+                String userEnv = apitest.path("loginLimit").path("usernameEnv").asText("");
+                String loginPath = apitest.path("loginPath").asText(authz.path("loginPath").asText("/login"));
+                summary = DetectionProbe.loginFailures(base, token, loginPath,
+                        userEnv.matches("YATA_SECRET_[A-Z0-9_]+") ? System.getenv(userEnv) : null);
+            } else {
+                throw new BadRequestException("その動きは試せません");
+            }
+        } catch (IOException | IllegalArgumentException e) {
+            throw new BadRequestException("試せませんでした: " + e.getMessage());
+        }
+        db.audit(caller.name(), "検知の試験の実行", name, action);
+        return Map.of("started", started, "summary", summary);
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode saved(String key) {
+        Map<String, Object> row = db.first("SELECT value::jsonb AS saved FROM setting WHERE key = ?", key);
+        return row == null ? Db.tree(Map.of()) : Db.tree(row.get("saved"));
     }
 
     @PUT
