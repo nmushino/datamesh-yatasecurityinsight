@@ -535,6 +535,7 @@ const pages = {
     const order = { HIGH: 0, MEDIUM: 1, LOW: 2 };
     const rows = [...r.findings].sort((a, b) => order[a.finding.severity] - order[b.finding.severity]);
     const tone = toneOf(r.outcome);
+    const libraries = await libraryCard(r);
     return [title(r.name || r.target + ' の診断レポート',
         h('a', { class: 'button primary', href: `/api/runs/${r.id}/report.html`, target: '_blank', rel: 'noopener' }, 'レポート (印刷で PDF)'),
         h('a', { class: 'button', href: `/api/runs/${r.id}/report.json` }, 'JSON'),
@@ -553,6 +554,7 @@ const pages = {
         h('p', { class: 'muted' }, 'この結果の定義を承認すると、次の診断から、定義が変わったツールと増えたツールを指摘します。'),
         form([], 'この定義を承認する', () => api(`/runs/${r.id}/mcp-pin`, 'POST'))),
       ...screenCards(r),
+      libraries,
       card('指摘', h('div', { class: 'findings' }, table(['重要度', '指摘', '場所', '差分', '担当', '期限', '修正の連絡'], rows.map(f => [
         badge(f.finding.severity),
         [link(`#finding/${r.id}/${f.engine}/${f.finding.fingerprint}`, f.finding.summary +
@@ -595,51 +597,6 @@ const pages = {
         r.operates && form([field('理由', 'reason', { required: true }), field('期限', 'expires', { type: 'date', required: true })],
           '除外を申請する', v => api('/exclusions', 'POST', { ...key, ...v })),
         h('p', { class: 'muted' }, '承認された除外は、次の判定から件数に入れません。'))];
-  },
-
-  async components() {
-    const [rows, saved] = await Promise.all([api('/components'), api('/loss')]);
-    // 影響シミュレーションの保存した入力値で試算する。保存がなければ初期値
-    const state = saved.state || Loss.initial();
-    const amount = r => h('b', { class: r.net >= 0 ? 'gain' : 'lose' }, Loss.signed(r.net));
-    // 参考値がある CVE だけ、部品ごとに試算する。インターネットから届くかは、保存した選択を使う
-    const estimate = list => {
-      const hits = Loss.LIBRARIES.filter(l => list.some(c => c.cve === l[1])).map(([, , , , , , flags, reachable]) => {
-        const on = [...flags, ...(reachable && state.conditions.net.on ? ['net'] : [])];
-        return Loss.calc(state, 1, on.reduce((a, k) => a + Number(state.conditions[k].points || 0), 0));
-      }).sort((a, b) => b.pu - a.pu);
-      return hits.length ? [Loss.percent(hits[0].pu), ' / ', amount(hits[0])] : '-';
-    };
-    const order = ['HIGH', 'MEDIUM', 'LOW'];
-    // 対象と部品 (版) ごとに1行にまとめる
-    const groups = new Map();
-    for (const c of rows) {
-      const key = JSON.stringify([c.target, c.component, c.installed]);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(c);
-    }
-    const parts = [...groups.values()].map(list => ({ list, first: list[0],
-      level: Math.min(...list.map(c => order.indexOf(c.severity))),
-      count: order.map(s => list.filter(c => c.severity === s).length),
-      fixed: [...new Set(list.map(c => c.fixed).filter(Boolean))],
-      due: list.map(c => c.due).filter(Boolean).sort()[0] }))
-      .sort((a, b) => a.level - b.level || b.count[0] - a.count[0] || b.list.length - a.list.length);
-    const ids = list => { const all = list.map(c => c.cve).filter(Boolean); return all.length ? [all.slice(0, 3).map((id, i) => [i ? '、' : '', cveRef(id)]), all.length > 3 ? ` ほか ${all.length - 3}件` : ''] : '-'; };
-    return [title('ライブラリレポート'),
-      parts.length ? card(null, h('div', { class: 'counts' }, h('span', {}, '部品', h('b', {}, parts.length)),
-        order.map((s, i) => h('span', { class: 'n' + s }, SEVERITY[s], h('b', {}, parts.reduce((n, p) => n + p.count[i], 0)))))) : null,
-      card('影響シミュレーション', table(['見方', '直す場合の損益', '直さない', '直す'],
-          [['直す効果を小さく見た場合', 0], ['普通', 1], ['直す効果を大きく見た場合', 2]].map(([name, i]) => {
-            const r = Loss.calc(state, i);
-            return [name, amount(r), Loss.yen(r.unfixed), Loss.yen(r.fixed)];
-          })),
-        h('p', { class: 'muted' }, saved.saved_by ? `保存した入力値での試算です (保存: ${saved.saved_by})。` : '初期値 (仮の値) での試算です。'),
-        h('p', {}, link('#admin/loss', '入力値を変える'))),
-      card(null, h('div', { class: 'findings-wide' }, table(['重要度', '部品', '現在の版', '直った版', '高', '中', '低', 'CVE', '対象', '期限', '年間確率 / 損益'], parts.map(p => [
-        badge(order[p.level]), h('b', {}, p.first.component || '-'), p.first.installed || '-',
-        p.fixed.join('、') || h('span', { class: 'muted' }, 'まだありません'), ...p.count, ids(p.list),
-        link('#target/' + p.first.target, p.first.target), p.due || '-', estimate(p.list)]), '弱点のある部品の指摘はありません')),
-        h('p', { class: 'muted' }, '年間確率と損益は、参考値がある CVE だけに表示します。その脆弱性が1つ残っていた場合の試算です。'))];
   },
 
   // part: 'settings' は試算に使う値、'test' は結果と条件
@@ -705,7 +662,7 @@ const pages = {
     // 部品の検査で見つけた脆弱性。悪用の状況は調べていないので、条件は自分で選ぶ
     const found = () => card('診断で見つかった脆弱性', table(['重要度', '部品', 'CVE', '対象'],
       components.slice(0, 50).map(c => [badge(c.severity), c.component || '-', cveRef(c.cve), link('#target/' + c.target, c.target)]),
-      'ライブラリレポートに指摘はありません (イメージの対象を診断すると出ます)'),
+      '部品の指摘はありません (イメージの対象を診断すると出ます)'),
     h('p', { class: 'muted' }, '悪用の状況 (KEV、EPSS) は自動では調べません。CVE を確かめて、下の条件を選んでください。'));
 
     function draw() {
@@ -957,4 +914,41 @@ const SiteSecretsCard = async () => {
     table(['サイト', '使える名前', '使っていて未割り当て', ''], rows.map(edit)),
     form([field('サイト', 'site', { required: true }), field('使える名前 (空白かカンマで区切る)', 'names', { required: true })],
       '追加する', v => api('/admin/site-secrets', 'PUT', { site: v.site, names: split(v.names) })));
+};
+
+// この回の部品の指摘を、部品 (版) ごとに1行にまとめる。部品の指摘がない回には出さない
+const libraryCard = async r => {
+  const rows = r.findings.filter(f => ['trivy', 'rhacs'].includes(f.engine) && f.diff !== 'resolved')
+    .map(f => ({ ...f.finding.evidence, severity: f.finding.severity, due: f.record && f.record.due }))
+    .filter(c => c.component);
+  if (!rows.length) return null;
+  const saved = await api('/loss');
+  // 影響シミュレーションの保存した入力値で試算する。保存がなければ初期値
+  const state = saved.state || Loss.initial();
+  // 参考値がある CVE だけ試算する。インターネットから届くかは、保存した選択を使う
+  const estimate = list => {
+    const hits = Loss.LIBRARIES.filter(l => list.some(c => c.cve === l[1])).map(([, , , , , , flags, reachable]) => {
+      const on = [...flags, ...(reachable && state.conditions.net.on ? ['net'] : [])];
+      return Loss.calc(state, 1, on.reduce((a, k) => a + Number(state.conditions[k].points || 0), 0));
+    }).sort((a, b) => b.pu - a.pu);
+    return hits.length ? [Loss.percent(hits[0].pu), ' / ', h('b', { class: hits[0].net >= 0 ? 'gain' : 'lose' }, Loss.signed(hits[0].net))] : '-';
+  };
+  const order = ['HIGH', 'MEDIUM', 'LOW'];
+  const groups = new Map();
+  for (const c of rows) {
+    const key = JSON.stringify([c.component, c.installed]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(c);
+  }
+  const parts = [...groups.values()].map(list => ({ list, first: list[0],
+    level: Math.min(...list.map(c => order.indexOf(c.severity))),
+    count: order.map(s => list.filter(c => c.severity === s).length),
+    fixed: [...new Set(list.map(c => c.fixed).filter(Boolean))],
+    due: list.map(c => c.due).filter(Boolean).sort()[0] }))
+    .sort((a, b) => a.level - b.level || b.count[0] - a.count[0] || b.list.length - a.list.length);
+  const ids = list => { const all = list.map(c => c.cve).filter(Boolean); return all.length ? [all.slice(0, 3).map((id, i) => [i ? '、' : '', cveRef(id)]), all.length > 3 ? ` ほか ${all.length - 3}件` : ''] : '-'; };
+  return card('ライブラリ', h('div', { class: 'findings-wide' }, table(['重要度', '部品', '現在の版', '直った版', '高', '中', '低', 'CVE', '期限', '年間確率 / 損益'],
+    parts.map(p => [badge(order[p.level]), h('b', {}, p.first.component), p.first.installed || '-',
+      p.fixed.join('、') || h('span', { class: 'muted' }, 'まだありません'), ...p.count, ids(p.list), p.due || '-', estimate(p.list)]))),
+    h('p', { class: 'muted' }, '年間確率と損益は、参考値がある CVE だけに表示します。その脆弱性が1つ残っていた場合の試算です。'));
 };

@@ -34,7 +34,7 @@ See [Why we built it](docs/why.en.md) for details.
 | Kafka | Authentication, authorization, TLS, broker settings, reach of personal data, schema compatibility | [Data platforms](docs/data-platform.en.md) |
 | Postgres and Iceberg | Authentication, encryption, table, column and row permissions | [Data platforms](docs/data-platform.en.md#postgres-and-iceberg-tests) |
 | Permission management | Versioned permission table, name patterns, drafts from text, access matrix, data paths, ACL impact, check after revocation | [Data platforms](docs/data-platform.en.md#permission-settings-postgres) |
-| Reports | Verdict, difference from the last run, printable report, library report, impact simulation, JSON / SARIF | [Scanning](docs/testing.en.md) |
+| Reports | Verdict, difference from the last run, printable report, per-component summary, impact simulation, JSON / SARIF | [Scanning](docs/testing.en.md) |
 | Operations | Dashboard, scheduled runs, notifications, approval of exclusions, assigned sites, operation log, emergency stop, Japanese / English, CI gate | [Setup and operation](docs/setup.en.md) |
 
 ## Requirements

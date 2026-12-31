@@ -34,7 +34,7 @@ Web、API、データ基盤 (Kafka、Postgres、Iceberg) の弱点を、公開�
 | Kafka | 認証、認可、TLS、ブローカーの設定、個人情報の到達、スキーマの互換性 | [データ基盤](docs/data-platform.md) |
 | Postgres と Iceberg | 認証、暗号化、表・列・行の権限 | [データ基盤](docs/data-platform.md#postgres-と-iceberg-の試験) |
 | 権限の管理 | 権限の表と版、名前の型、文章からの下書き、到達の一覧、データの経路、ACL の影響、停止後の確認 | [データ基盤](docs/data-platform.md#権限の設定-postgres) |
-| レポート | 合否、前回との差分、印刷用レポート、ライブラリレポート、影響シミュレーション、JSON / SARIF | [診断](docs/testing.md) |
+| レポート | 合否、前回との差分、印刷用レポート、部品ごとのまとめ、影響シミュレーション、JSON / SARIF | [診断](docs/testing.md) |
 | 運用 | ダッシュボード、定期実行、通知、除外の承認、担当サイト、操作の記録、緊急停止、日英切り替え、CI の合否 | [構築と運用](docs/setup.md) |
 
 ## 前提となるツールと環境
