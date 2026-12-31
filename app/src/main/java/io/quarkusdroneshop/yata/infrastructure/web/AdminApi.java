@@ -302,6 +302,7 @@ public class AdminApi {
         }
         try {
             Targets.validate(config);
+            secrets.check((String) target.get("site"), config);
         } catch (IllegalArgumentException e) {
             throw new BadRequestException(e.getMessage());
         }
@@ -325,6 +326,10 @@ public class AdminApi {
 
     @jakarta.inject.Inject
     io.quarkusdroneshop.yata.infrastructure.data.Retention retention;
+
+    @jakarta.inject.Inject
+    io.quarkusdroneshop.yata.infrastructure.data.SiteSecrets secrets;
+
 
     public record RetentionSetting(boolean enabled) {}
 
@@ -495,6 +500,7 @@ public class AdminApi {
         try {
             AuthzProbe.Plan plan = Db.JSON.convertValue(body, AuthzProbe.Plan.class);
             AuthzProbe.validate(plan);
+            secrets.check((String) caller.target(name).get("site"), Db.tree(plan));
             // 期待値を変えたら、前の結果は消す
             db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                     "authz:" + name, Db.tree(Map.of("plan", plan)).toString());
@@ -511,6 +517,7 @@ public class AdminApi {
         caller.target(name);
         try {
             ApiProbe.validate(Db.JSON.convertValue(body, ApiProbe.Plan.class));
+            secrets.check((String) caller.target(name).get("site"), Db.tree(body));
             // 呼ぶ API や期待値を変えたら、前の結果は消す
             db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                     "apitest:" + name, Db.tree(Map.of("plan", body)).toString());
@@ -545,6 +552,10 @@ public class AdminApi {
     @Path("/targets/{name}")
     public void target(@PathParam("name") String name, Decision d) {
         caller.admin();
+        if (d.approve()) {
+            Map<String, Object> pending = caller.target(name);
+            secrets.check((String) pending.get("site"), Db.tree(pending.get("config")));
+        }
         if (db.update("UPDATE target SET status = ?, approved_by = ? WHERE name = ? AND status = 'PENDING'",
                 d.approve() ? "ACTIVE" : "REJECTED", caller.name(), name) == 0) {
             throw new NotFoundException();
@@ -600,6 +611,38 @@ public class AdminApi {
         caller.admin();
         db.update("DELETE FROM user_site WHERE username = ? AND site = ?", username, site);
         db.audit(caller.name(), "担当サイトの削除", null, username + " " + site);
+    }
+
+    public record SiteNames(String site, List<String> names) {}
+
+    /** サイトごとの、使える名前と今の対象が使っている名前。値は返さない。 */
+    @GET
+    @Path("/site-secrets")
+    public List<Map<String, Object>> siteSecrets() {
+        caller.admin();
+        Map<String, java.util.Set<String>> used = new java.util.TreeMap<>();
+        db.query("SELECT site, config::text AS config FROM target").forEach(t -> used
+                .computeIfAbsent((String) t.get("site"), k -> new java.util.TreeSet<>())
+                .addAll(io.quarkusdroneshop.yata.infrastructure.data.SiteSecrets.names(json((String) t.get("config")))));
+        db.query("SELECT key FROM setting WHERE key LIKE 'sitesecrets:%'").forEach(s -> used.computeIfAbsent(
+                ((String) s.get("key")).substring("sitesecrets:".length()), k -> new java.util.TreeSet<>()));
+        List<Map<String, Object>> out = new ArrayList<>();
+        used.forEach((site, names) -> out.add(Map.of("site", site, "allowed", secrets.allowed(site), "used", names)));
+        return out;
+    }
+
+    @PUT
+    @Path("/site-secrets")
+    public void siteSecrets(SiteNames body) {
+        caller.admin();
+        if (body == null || body.site() == null || body.site().isBlank() || body.site().length() > 100
+                || body.names() == null || body.names().size() > 100
+                || !body.names().stream().allMatch(n -> n.matches("YATA_SECRET_[A-Z0-9_]{1,80}"))) {
+            throw new BadRequestException("サイトと、YATA_SECRET_ で始まる名前 (100個まで) を指定します");
+        }
+        secrets.save(body.site().strip(), new java.util.TreeSet<>(body.names()));
+        db.audit(caller.name(), "サイトの秘密の名前の割り当て", null,
+                body.site().strip() + " " + String.join(", ", body.names()));
     }
 
     @POST

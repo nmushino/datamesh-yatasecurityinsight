@@ -94,6 +94,18 @@ class ZapTest {
         assertEquals(3, r.coverage().total());
     }
 
+    /** ユーザー名を先に入れる形は、ログインの転送先へ送るフォームで見分ける。ログアウトのフォームがある画面は残す。 */
+    @Test
+    void usernameFirstLoginOfTheIdpIsNotTheApp() throws IOException {
+        String redirect = "{\"request\":{\"method\":\"GET\",\"url\":\"http://app:1/login\"},\"response\":{\"status\":302,"
+                + "\"headers\":[{\"name\":\"Location\",\"value\":\"http://idp:2/auth?response_type=code\"}],\"content\":{}}}";
+        EngineResult r = parse(redirect, entry("/a", 200, "IN <form action='http://idp:2/logout'><button>out</button></form>"),
+                entry("/orders/7", 200, "<form action='http://idp:2/login'><input name='username'></form><a href='/kc'>x</a>"));
+        assertFalse(r.coverage().missed().contains("/kc"));
+        assertTrue(r.scope().contains("screen:/a"));
+        assertFalse(r.scope().stream().anyMatch(v -> v.startsWith("screen:/orders")));
+    }
+
     @Test
     void notLoggedInIsError() throws IOException {
         EngineResult r = parse(entry("/a", 200, "ログインしてください"));

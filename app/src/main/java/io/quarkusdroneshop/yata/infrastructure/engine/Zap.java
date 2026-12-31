@@ -64,6 +64,10 @@ public final class Zap {
 
     private static final Pattern PASSWORD_INPUT = Pattern.compile("(?i)<input[^>]*type\\s*=\\s*[\"']password");
     private static final Pattern FORM_ACTION = Pattern.compile("(?i)<form[^>]*\\saction\\s*=\\s*[\"']([^\"'?]*)");
+    private static final Pattern FORM = Pattern.compile("(?is)<form\\b([^>]{0,2000})>(.{0,20000}?)</form>");
+    /** ログインの ID かパスワードを入れる欄。ユーザー名を先に入れる形も含める。 */
+    private static final Pattern CREDENTIAL_INPUT = Pattern.compile("(?i)<input\\b[^>]*(?:autocomplete\\s*=\\s*[\"']username"
+            + "|(?:name|id)\\s*=\\s*[\"'](?:username|user_?id|login_?id|email)[\"']|type\\s*=\\s*[\"']password)");
     private static final Pattern HREF = Pattern.compile("<a\\s[^>]*?href\\s*=\\s*([\"'])(.*?)\\1",
             Pattern.CASE_INSENSITIVE);
 
@@ -427,8 +431,10 @@ public final class Zap {
         Set<String> entrances = entrances(base, loginPath, har);
         // ZAP は転送をたどった先の応答を、元のアドレスの記録にすることがある。別のサイトのログイン画面は、対象の結果にしない
         Set<String> elsewhere = new HashSet<>();
+        Set<String> loginSites = loginSites(base, c.login() == null ? null : c.login().pageUrl(), entrances, har);
         for (JsonNode entry : har.path("log").path("entries")) {
-            if (isLoginOfAnotherSite(base, entry.path("response").path("content").path("text").asText())) {
+            String received = entry.path("response").path("content").path("text").asText();
+            if (isLoginOfAnotherSite(base, received) || isFormToLoginSite(loginSites, received)) {
                 elsewhere.add(entry.path("request").path("url").asText().split("\\?", 2)[0]);
                 continue;
             }
@@ -570,6 +576,60 @@ public final class Zap {
 
     private static boolean isAsset(String path) {
         return path.matches("(?i).*\\.(js|css|png|jpe?g|gif|svg|ico|woff2?|map|json|xml|txt)$");
+    }
+
+    /** ログインの入口から転送された、別のサイト。 */
+    private static Set<String> loginSites(URI base, String pageUrl, Set<String> entrances, JsonNode har) {
+        Set<String> sites = new HashSet<>();
+        if (pageUrl == null) {
+            return sites;
+        }
+        URI page = URI.create(pageUrl);
+        if (local(base, base, pageUrl) == null && page.getAuthority() != null) {
+            sites.add(page.getAuthority());
+        }
+        for (JsonNode entry : har.path("log").path("entries")) {
+            URI url = local(base, base, entry.path("request").path("url").asText());
+            if (url == null || entry.path("response").path("status").asInt() / 100 != 3) {
+                continue;
+            }
+            for (JsonNode header : entry.path("response").path("headers")) {
+                String location = header.path("value").asText();
+                if (!header.path("name").asText().equalsIgnoreCase("location") || local(base, url, location) != null
+                        || !(location.contains("response_type=code") || entrances.contains(url.getPath())
+                        || url.getPath().equals(page.getPath()) && !page.getPath().equals("/"))) {
+                    continue;
+                }
+                try {
+                    String authority = URI.create(location.split("\\?", 2)[0]).getAuthority();
+                    if (authority != null) {
+                        sites.add(authority);
+                    }
+                } catch (IllegalArgumentException e) {
+                    // 読めない転送先は使わない
+                }
+            }
+        }
+        return sites;
+    }
+
+    /** ログインの転送先へ ID かパスワードを送るフォームがある画面。ログアウトのフォームだけなら、対象の画面。 */
+    private static boolean isFormToLoginSite(Set<String> sites, String body) {
+        if (sites.isEmpty()) {
+            return false;
+        }
+        Matcher form = FORM.matcher(body);
+        while (form.find()) {
+            Matcher action = FORM_ACTION.matcher("<form" + form.group(1) + ">");
+            if (!action.find() || !CREDENTIAL_INPUT.matcher(form.group(2)).find()) {
+                continue;
+            }
+            String target = action.group(1).replace("&amp;", "&");
+            if (sites.stream().anyMatch(s -> target.matches("(?i)https?://" + Pattern.quote(s) + "(/.*)?"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 対象と同じサイトの URL だけを返す。 */

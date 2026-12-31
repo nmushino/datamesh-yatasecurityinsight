@@ -48,6 +48,9 @@ public class DummyApi {
         this.caller = caller;
     }
 
+    @jakarta.inject.Inject
+    io.quarkusdroneshop.yata.infrastructure.data.SiteSecrets secrets;
+
     @GET
     @Path("/dummy")
     public Map<String, Object> available() {
@@ -111,6 +114,10 @@ public class DummyApi {
             return;
         }
         Targets.validate(config);
+        // ダミーのサイトには、ダミーが使う名前を割り当てる
+        var names = secrets.allowed(SITE);
+        names.addAll(io.quarkusdroneshop.yata.infrastructure.data.SiteSecrets.names(config));
+        secrets.save(SITE, names);
         String token = Files.exists(file) ? Files.readString(file).strip() : "";
         if (!token.matches("yata-owner-[0-9a-f]{48}")) {
             byte[] random = new byte[24];

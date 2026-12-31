@@ -431,7 +431,6 @@ const pages = {
       location.hash = '#progress';
     }, 'primary')),
     card(null, h('p', {}, `サイト: ${t.site} / 環境: ${t.environment} / 状態: ${STATUS[t.status]}`)),
-    me.admin && await Imports(t.name),
     t.environment === '検証' && t.config && t.config.web && (me.admin || me.operator) && card('負荷中の確認',
       h('p', { class: 'muted' }, '先に Gangi などで負荷を流してから始めます。「API の試験」に保存した API を、決めた時間くり返し参照し、拒否が続くかを確かめます。負荷はここでは作りません。'),
       form([field('時間 (分、1〜10)', 'minutes', { type: 'number', min: '1', max: '10', value: '3' })], '負荷中の確認を始める',
@@ -461,7 +460,9 @@ const pages = {
       h('p', {}, link('#permissions/' + t.name, '権限の表を開く'))),
     me.admin && card('対象の名前を変える', form([field('新しい名前 (英小文字、数字、-)', 'name', { value: t.name, maxlength: '63' })],
       '名前を変える', async v => { await api(`/admin/targets/${t.name}/name`, 'PUT', { name: v.name }); location.hash = '#target/' + v.name; })),
-    card('これまでの結果', reportTable(t.runs, (await api('/jobs')).filter(j => j.target === t.name), false))];
+    card('これまでの結果', reportTable(t.runs, (await api('/jobs')).filter(j => j.target === t.name), false)),
+    // 外部の検査の結果は、一番下に置く
+    me.admin && await Imports(t.name)];
   },
 
   async progress() {
@@ -782,6 +783,7 @@ const pages = {
           () => api(`/admin/sites/${encodeURIComponent(s.username)}/${encodeURIComponent(s.site)}`, 'DELETE'), 'danger')]))),
         card('追加', form([field('利用者名', 'username', { required: true }), field('サイト', 'site', { required: true })],
           '追加する', v => api('/admin/sites', 'POST', v)))];
+      body.push(await SiteSecretsCard());
     } else if (tab === 'audit') {
       const rows = await api('/admin/audit');
       body = [card('操作の記録', table(['日時', '利用者', '操作', '対象', '内容'],
@@ -924,4 +926,21 @@ const RetentionCard = async () => {
       }, 'danger'),
       button(r.enabled ? '削除を使わない' : '削除を使えるようにする',
         () => api('/admin/retention', 'PUT', { enabled: !r.enabled }))));
+};
+
+// サイトごとに使える秘密の値の名前。値は扱わない
+const SiteSecretsCard = async () => {
+  const rows = await api('/admin/site-secrets');
+  const split = text => text.split(/[\s,]+/).filter(Boolean);
+  const edit = s => {
+    const box = h('textarea', { rows: '3', 'aria-label': s.site }, s.allowed.join('\n'));
+    const missing = s.used.filter(n => !s.allowed.includes(n));
+    return [s.site, box, missing.join(', ') || '-',
+      button('保存する', () => api('/admin/site-secrets', 'PUT', { site: s.site, names: split(box.value) }), 'primary')];
+  };
+  return card('サイトで使える秘密の値の名前',
+    h('p', { class: 'muted' }, 'ここに割り当てた名前だけを、そのサイトの対象の設定に指定できます。1行に1つ書きます。値は保存しません。'),
+    table(['サイト', '使える名前', '使っていて未割り当て', ''], rows.map(edit)),
+    form([field('サイト', 'site', { required: true }), field('使える名前 (空白かカンマで区切る)', 'names', { required: true })],
+      '追加する', v => api('/admin/site-secrets', 'PUT', { site: v.site, names: split(v.names) })));
 };

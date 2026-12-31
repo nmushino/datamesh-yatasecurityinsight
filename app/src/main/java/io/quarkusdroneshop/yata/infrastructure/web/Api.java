@@ -71,6 +71,9 @@ public class Api {
         this.caller = caller;
     }
 
+    @jakarta.inject.Inject
+    io.quarkusdroneshop.yata.infrastructure.data.SiteSecrets secrets;
+
     @GET
     @Path("/me")
     public Map<String, Object> me() {
@@ -114,6 +117,7 @@ public class Api {
         }
         JsonNode config = Db.tree(r.config());
         Targets.validate(config);
+        secrets.check(r.site(), config);
         if ((config.has("mcp") || config.has("postgres") || config.has("iceberg")) && !"検証".equals(r.environment())) {
             throw new BadRequestException("MCP、Postgres、Iceberg の試験は、検証環境の対象だけで登録できます");
         }
