@@ -103,6 +103,22 @@ pages.dashboard = async () => {
 const resultMark = (cls, ok, text) => h('span', { class: 's mark ' + cls, role: 'img', title: translated(text),
   'aria-label': translated(text) }, ok ? '○' : '×');
 
+// 応答の弱点は API ごとにまとめ、重いものから並べる
+function weaknessList(issues, kinds) {
+  if (!issues.length) return h('p', { class: 'muted' }, '弱点は見つかっていません');
+  const order = ['HIGH', 'MEDIUM', 'LOW'];
+  const rank = list => order.findIndex(level => list.some(i => kinds[i.kind][0] === level));
+  const paths = [...new Set(issues.map(i => i.path))].map(path => [path, issues.filter(i => i.path === path)])
+    .sort((a, b) => rank(a[1]) - rank(b[1]));
+  return h('div', { class: 'weak' }, paths.map(([path, list]) => h('div', { class: 'weak-api' },
+    h('h3', {}, h('code', {}, path), h('span', { class: 'muted' }, `${list.length}件`)),
+    h('ul', {}, list.sort((a, b) => order.indexOf(kinds[a.kind][0]) - order.indexOf(kinds[b.kind][0])).map(i => {
+      const [level, text] = kinds[i.kind];
+      return h('li', {}, h('span', { class: 's ' + level }, SEVERITY[level]), h('span', {}, text),
+        h('span', { class: 'roles' }, i.roles.map(r => h('span', {}, translated(r)))));
+    })))));
+}
+
 const testPages = {
   async authz() {
     const targets = (await api('/targets')).filter(t => t.status === 'ACTIVE');
@@ -179,8 +195,7 @@ const testPages = {
         me.admin && h('div', { class: 'actions' }, button('試す (参照だけ)', async () => { await api(`/apitest/${name}/run`, 'POST'); }, 'primary'))),
       card('API と役割', h('p', { class: 'muted' }, '参照 (GET) だけで呼び、呼べたかどうかを期待と比べます。この対象を「診断」すると同じ試験も行い、指摘と判定に入ります。「試す」の結果は、このタブに出るだけです。'),
         h('div', { class: 'matrix left' }, table(['API', ...names], plan.apis.map(a => [a.path, ...names.map(n => cell(a, n))]), '試験する API がまだありません'))),
-      result && card('応答の弱点', table(['API', '内容', '呼んだ役割'], result.issues.map(i => [i.path,
-        h('span', { class: 's ' + KINDS[i.kind][0] }, KINDS[i.kind][1]), i.roles.map(translated).join(', ')]), '弱点は見つかっていません')),
+      result && card('応答の弱点', weaknessList(result.issues, KINDS)),
       me.admin ? card('試験する API', h('p', { class: 'muted' }, 'allow には呼べてよい役割の名前を書きます (未ログインも書けます)。利用者名、パスワード、トークンは、YATA_SECRET_ で始まる環境変数の名前で指定します。参照で値が変わる API は入れないでください。「診断」の時の追加の確認は、loginLimit (ログインの失敗の制限)、rateLimit (呼び出しの制限)、logout (ログアウト後のセッション) に書きます。loginLimit には、ロックされてもよい試験用の利用者名を使います。'),
         h('label', {}, 'OpenAPI から足す (JSON)', spec), edit,
         h('div', { class: 'actions' }, button('保存する', async () => { await api('/admin/apitest/' + name, 'PUT', JSON.parse(edit.value)); }, 'primary'))) : null];
