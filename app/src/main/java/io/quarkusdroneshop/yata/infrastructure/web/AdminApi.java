@@ -124,7 +124,7 @@ public class AdminApi {
         db.update("DELETE FROM setting WHERE key = ?", "kafkaexpect:" + name);
         db.update("DELETE FROM setting WHERE key IN (?, ?, ?, ?)", "approvalrequired:" + name,
                 "configpending:" + name, "confighistory:" + name, "crawl:" + name);
-        db.update("DELETE FROM setting WHERE key = ?", "permdraft:" + name);
+        db.update("DELETE FROM setting WHERE key IN (?, ?)", "permdraft:" + name, "label:" + name);
         db.update("DELETE FROM target WHERE name = ?", name);
         db.audit(caller.name(), "対象の削除", name, null);
     }
@@ -160,7 +160,7 @@ public class AdminApi {
         }
         db.query(sql.append(" SELECT 1 AS x").toString(), values.toArray());
         for (String prefix : new String[] {"apitest:", "permissions:", "mcppin:", "permdraft:", "import:openscap:", "import:rhacs:", "import:sarif:", "import:sarifref:", "kafkaexpect:", "approvalrequired:",
-                "configpending:", "confighistory:", "crawl:", "deps:", "vex:", "openapi:"}) {
+                "configpending:", "confighistory:", "crawl:", "deps:", "vex:", "openapi:", "label:"}) {
             db.update("UPDATE setting SET key = ? WHERE key = ?", prefix + to, prefix + name);
         }
         db.audit(caller.name(), "対象の名前の変更", to, "変更前: " + name);
@@ -477,6 +477,52 @@ public class AdminApi {
     }
 
     public record Screenshots(boolean on) {}
+
+    public record TargetSite(String site) {}
+
+    /** 対象のサイトを変える。移す先で使える秘密の値の名前だけを持つ対象に限る。 */
+    @PUT
+    @Path("/targets/{name}/site")
+    public void site(@PathParam("name") String name, TargetSite body) {
+        caller.admin();
+        Map<String, Object> target = caller.target(name);
+        String site = body == null || body.site() == null ? "" : body.site().strip();
+        if (site.isEmpty() || site.length() > 100) {
+            throw new BadRequestException("サイトは100文字までで指定してください");
+        }
+        secrets.check(site, Db.tree(target.get("config")));
+        Map<String, Object> plan = db.first("SELECT value FROM setting WHERE key = ?", "apitest:" + name);
+        if (plan != null) {
+            try {
+                secrets.check(site, Db.JSON.readTree((String) plan.get("value")));
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException("API の試験の設定を読めません", e);
+            }
+        }
+        db.update("UPDATE target SET site = ? WHERE name = ?", site, name);
+        db.audit(caller.name(), "対象のサイトの変更", name, "変更前: " + target.get("site") + " 変更後: " + site);
+    }
+
+    public record Label(String label) {}
+
+    /** 画面に出す名前。日本語も使える。空にすると外す。URL と記録には、対象の名前を使い続ける。 */
+    @PUT
+    @Path("/targets/{name}/label")
+    public void label(@PathParam("name") String name, Label body) {
+        caller.admin();
+        caller.target(name);
+        String label = body == null || body.label() == null ? "" : body.label().strip();
+        if (label.length() > 100 || label.chars().anyMatch(Character::isISOControl)) {
+            throw new BadRequestException("表示名は100文字までです");
+        }
+        if (label.isEmpty()) {
+            db.update("DELETE FROM setting WHERE key = ?", "label:" + name);
+        } else {
+            db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    "label:" + name, label);
+        }
+        db.audit(caller.name(), "対象の表示名の変更", name, label.isEmpty() ? "外す" : label);
+    }
 
     public record ActiveScan(boolean on) {}
 

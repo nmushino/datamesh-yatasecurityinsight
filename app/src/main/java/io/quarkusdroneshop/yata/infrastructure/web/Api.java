@@ -88,7 +88,8 @@ public class Api {
         Access a = caller.access();
         return db.query("SELECT t.name, t.site, t.environment, t.status, t.requested_by, r.id AS run_id, r.outcome, "
                 + "r.evaluated_at, r.verdict->'severityCounts' AS counts, t.created_at, "
-                + "(SELECT count(*) FROM run WHERE run.target = t.name) AS run_count FROM target t LEFT JOIN LATERAL "
+                + "(SELECT count(*) FROM run WHERE run.target = t.name) AS run_count, "
+                + "(SELECT value FROM setting WHERE key = 'label:' || t.name) AS label FROM target t LEFT JOIN LATERAL "
                 + "(SELECT * FROM run WHERE run.target = t.name ORDER BY id DESC LIMIT 1) r ON true ORDER BY t.name")
                 .stream().filter(t -> a.sees((String) t.get("site"))).toList();
     }
@@ -148,6 +149,8 @@ public class Api {
             row.remove("ownership_token");
             row.remove("config");
         }
+        Map<String, Object> label = db.first("SELECT value FROM setting WHERE key = ?", "label:" + name);
+        row.put("label", label == null ? null : label.get("value"));
         row.put("runs", db.query("SELECT id, name, target, evaluated_at, outcome, verdict->'severityCounts' AS counts FROM run "
                 + "WHERE target = ? ORDER BY id DESC LIMIT 30", name));
         return row;

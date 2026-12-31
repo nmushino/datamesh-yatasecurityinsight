@@ -59,6 +59,56 @@ function icon(d) {
   svg.append(path);
   return svg;
 }
+const PATHS = {
+  target: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 5a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
+  pin: 'M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21zm0-14a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z',
+  flask: 'M9 3h6M10 3v6l-5.5 9.500A1.700 1.700 0 0 0 6 21h12a1.700 1.700 0 0 0 1.500-2.500L14 9V3M7.500 15h9',
+  check: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.500l2.800 2.800L16.500 9.500',
+  pen: 'M4 20h4L19 9l-4-4L4 16v4zM13.500 6.500l4 4' };
+// 対象の画面の見出し。名前とサイトは、押すとその場で変えられる
+async function targetHead(t, me) {
+  const sites = me.admin ? [...new Set((await api('/targets')).map(x => x.site))].sort() : [];
+  const editor = h('div', { class: 'hero-edit', hidden: true });
+  const open = (label, value, extra, save) => {
+    const input = h('input', { name: 'v', value, maxlength: '100', 'aria-label': translated(label), ...extra });
+    editor.replaceChildren(h('form', { onsubmit: act(() => save(input.value.trim())) },
+      h('label', {}, translated(label), input),
+      h('button', { type: 'submit', class: 'primary' }, translated('保存')),
+      h('button', { type: 'button', onclick: () => { editor.hidden = true; } }, translated('やめる'))),
+      extra.list && h('datalist', { id: extra.list }, sites.map(s => h('option', { value: s }))));
+    editor.hidden = false;
+    input.focus();
+    input.select();
+  };
+  const fact = (ico, label, value, tone, edit) => h(edit ? 'button' : 'div',
+    { class: 'fact ' + tone, type: edit ? 'button' : null, onclick: edit, title: edit ? translated('クリックして変更') : null },
+    h('span', { class: 'fact-icon' }, icon(PATHS[ico])),
+    h('span', { class: 'fact-text' }, h('small', {}, translated(label)), h('b', {}, value)),
+    edit && h('span', { class: 'fact-pen' }, icon(PATHS.pen)));
+  const pen = (label, onclick) => h('button', { type: 'button', class: 'pen', 'aria-label': translated(label),
+    title: translated(label), onclick }, icon(PATHS.pen));
+  return h('section', { class: 'hero' },
+    h('div', { class: 'hero-top' },
+      h('span', { class: 'hero-mark' }, icon(PATHS.target)),
+      h('div', { class: 'hero-name' }, h('small', {}, translated('診断対象')),
+        h('h1', {}, t.label || t.name, me.admin && pen('表示名を変える', () => open('表示名 (空にすると外します)', t.label || '', {},
+          label => api(`/admin/targets/${t.name}/label`, 'PUT', { label })))),
+        h('p', { class: 'hero-id' }, translated('名前'), ': ', h('code', {}, t.name),
+          me.admin && pen('名前を変える', () => open('新しい名前 (英小文字、数字、-)', t.name, {}, async name => {
+            await api(`/admin/targets/${t.name}/name`, 'PUT', { name });
+            location.hash = '#target/' + name;
+          })))),
+      t.config && t.status === 'ACTIVE' && button('今すぐ診断する', async () => {
+        await api(`/targets/${t.name}/jobs`, 'POST');
+        location.hash = '#progress';
+      }, 'primary')),
+    h('div', { class: 'facts-row' },
+      fact('pin', 'サイト', t.site, '', me.admin && (() => open('サイト', t.site, { list: 'site-list' },
+        site => api(`/admin/targets/${t.name}/site`, 'PUT', { site })))),
+      fact('flask', '環境', translated(t.environment), t.environment === '本番' ? 'warn' : 'info'),
+      fact('check', '状態', translated(STATUS[t.status]), { ACTIVE: 'ok', PENDING: 'warn', REJECTED: 'bad' }[t.status] || '')),
+    editor);
+}
 const duration = s => s < 60 ? `${Math.round(s)}秒` : `${Math.floor(s / 60)}分${Math.round(s % 60)}秒`;
 const time = t => t ? new Date(t).toLocaleString('ja-JP') : '-';
 const badge = s => h('span', { class: 's ' + s }, SEVERITY[s] || s);
@@ -393,7 +443,7 @@ const pages = {
     return [title('診断対象', (me.admin || me.operator) && h('a', { class: 'button primary', href: '#register' }, '診断対象登録')),
       h('section', { class: 'list' }, h('h2', {}, '登録済みの対象', h('span', { class: 'count' }, `${targets.length}件`)),
         table(['対象', 'サイト', '環境', '診断', '登録日時', '操作'], targets.map(t => [
-          h('b', {}, link('#target/' + t.name, t.name)), t.site,
+          [h('b', {}, link('#target/' + t.name, t.label || t.name)), t.label && h('span', { class: 'list-id' }, t.name)], t.site,
           t.status === 'ACTIVE' ? t.environment : `${t.environment} (${STATUS[t.status]})`,
           h('a', { class: 'chip', href: '#target/' + t.name }, `${t.run_count}件 一覧`),
           time(t.created_at), actions(t)]),
@@ -439,15 +489,7 @@ const pages = {
   async target(name) {
     const t = await api('/targets/' + encodeURIComponent(name));
     const me = await api('/me');
-    return [title(t.name, t.config && t.status === 'ACTIVE' && button('今すぐ診断する', async () => {
-      await api(`/targets/${t.name}/jobs`, 'POST');
-      location.hash = '#progress';
-    }, 'primary')),
-    me.admin && card('名前を変える', form([field('新しい名前 (英小文字、数字、-)', 'name', { value: t.name, maxlength: '63' })],
-      '名前を変える', async v => { await api(`/admin/targets/${t.name}/name`, 'PUT', { name: v.name }); location.hash = '#target/' + v.name; })),
-    card(null, h('dl', { class: 'facts' }, [['サイト', t.site, ''], ['環境', t.environment, t.environment === '本番' ? 'warn' : 'info'],
-      ['状態', STATUS[t.status], { ACTIVE: 'ok', PENDING: 'warn', REJECTED: 'bad' }[t.status] || '']]
-      .map(([label, value, tone]) => h('div', {}, h('dt', {}, label), h('dd', {}, h('span', { class: 'pill ' + tone }, value)))))),
+    return [await targetHead(t, me),
     me.admin && t.environment === '検証' && t.status === 'ACTIVE' && t.config && t.config.kafka && await KafkaExpectation(t.name),
     t.config && card('設定', h('pre', {}, JSON.stringify(t.config, null, 2)),
       h('div', { class: 'actions' },
