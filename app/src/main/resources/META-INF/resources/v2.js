@@ -78,8 +78,9 @@ pages.dashboard = async () => {
     const [cls, arrow, word] = now > base * 1.1 ? ['up', '↗', '増加'] : now < base * 0.9 ? ['down', '↘', '減少'] : ['flat', '→', '維持'];
     return h('span', { class: 'direction ' + cls }, h('b', { 'aria-hidden': 'true' }, arrow), h('span', {}, word));
   };
-  const libraries = Logic.libraries(packages, parts);
-  const names = list => list.slice(0, 3).join(', ') + (list.length > 3 ? ` +${list.length - 3}` : '');
+  // CVE があるライブラリだけを、高の多い順に出す
+  const libraries = Logic.libraries(packages, parts).filter(l => l.cves.length)
+    .sort((a, b) => b.high - a.high || b.cves.length - a.cves.length || a.name.localeCompare(b.name));
   const cves = list => list.length === 0 ? '-' : h('details', {}, h('summary', {}, `${list.length} 件`),
     h('div', { class: 'cves' }, list.map(id => id.startsWith('CVE-')
       ? h('a', { href: 'https://nvd.nist.gov/vuln/detail/' + encodeURIComponent(id), target: '_blank', rel: 'noopener noreferrer' }, id) : h('span', {}, id))));
@@ -88,14 +89,14 @@ pages.dashboard = async () => {
       tile('中', total('MEDIUM'), total('MEDIUM') ? 'nMEDIUM' : null), tile('低', total('LOW')),
       tile('問題のあるライブラリ', new Set(parts.map(p => p.target + '/' + p.component)).size))),
     overview,
-    card('対象ごと', table(['対象', '最後の判定', '指摘', 'セキュリティリスクの推移 (直近15回)', '最近の傾向'], [...latest].sort((a, b) =>
+    h('div', { class: 'side-by-side' },
+  card('対象ごと', table(['対象', '最後の判定', '指摘', 'セキュリティリスクの推移 (直近15回)', '最近の傾向'], [...latest].sort((a, b) =>
       new Date(b.evaluated_at) - new Date(a.evaluated_at)).map(t => [link('#target/' + t.name, t.name),
       link('#runs/' + t.run_id, verdictBadge(t.outcome)), counts(t.counts), trend(t.name), direction(t.name)]), '診断の結果がまだありません')),
-    card('共通ライブラリ (使っている対象が多い順)', table(['ライブラリ', 'バージョン', '使っている対象', 'CVE', 'うち高'],
-      libraries.slice(0, 20).map(l => [l.name, names(l.versions) || '-', h('span', { title: l.targets.join(', ') },
-        `${l.targets.length}: ${names(l.targets)}`), cves(l.cves), l.high ? h('strong', { class: 'high' }, l.high) : '0']),
-      '部品の一覧がまだありません'),
-    libraries.length > 20 && h('p', { class: 'muted' }, `ほかに ${libraries.length - 20} 件`))];
+      card('共通ライブラリ', table(['ライブラリ', 'CVE'],
+        libraries.slice(0, 20).map(l => [h('span', {}, l.name, h('small', { class: 'muted' }, l.versions.join(', '))), cves(l.cves)]),
+        'CVE のあるライブラリはありません'),
+      libraries.length > 20 && h('p', { class: 'muted' }, `ほかに ${libraries.length - 20} 件`)))];
 };
 
 const testPages = {
