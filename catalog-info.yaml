@@ -1,0 +1,22 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: datamesh-yatasecurityinsight
+  title: Yata Security Insight
+  description: "Web、API、データ基盤 (Kafka、Postgres、Iceberg) の弱点を確かめる診断ツールです"
+  tags:
+    - quarkus
+    - security
+    - datamesh
+  annotations:
+    github.com/project-slug: nmushino/datamesh-yatasecurityinsight
+    backstage.io/source-location: url:https://github.com/nmushino/datamesh-yatasecurityinsight/
+  links:
+    - url: https://github.com/nmushino/datamesh-yatasecurityinsight/blob/main/README.md
+      title: README
+      icon: docs
+spec:
+  type: service
+  # クラスタには配備していないので、画面への入口は載せない
+  lifecycle: experimental
+  owner: user:default/nmushino
