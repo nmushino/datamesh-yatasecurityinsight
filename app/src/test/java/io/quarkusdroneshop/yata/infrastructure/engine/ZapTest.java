@@ -121,4 +121,17 @@ class ZapTest {
         assertThrows(IllegalArgumentException.class, () -> zap.validate(new Zap.Config("http://app", "token-123",
                 null, null, null, List.of(new Screens.Exclusion("/x", "", "admin")), null)));
     }
+
+    @Test
+    void personalDataBehindLoginIsNotAFinding() throws IOException {
+        var har = JSON.readTree("{\"log\":{\"entries\":[" + entry("/a", 200, "IN") + "," + entry("/orders/7", 200, "IN") + "]}}");
+        var report = JSON.readTree("""
+                {"site":[{"alerts":[{"pluginid":"10062","riskcode":"3","name":"PII",
+                 "instances":[{"uri":"http://app:1/orders/7","evidence":"SECRET"}]}]}]}""");
+        var opened = JSON.readTree(screens);
+        assertEquals(0, Zap.parse(CONFIG, report, har, opened, "app", "local", "2026-12-30T00:00:00Z", null,
+                (url, value) -> false).findings().size());
+        assertEquals(1, Zap.parse(CONFIG, report, har, opened, "app", "local", "2026-12-30T00:00:00Z", null,
+                (url, value) -> true).findings().size());
+    }
 }

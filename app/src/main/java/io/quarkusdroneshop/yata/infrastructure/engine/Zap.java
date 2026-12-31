@@ -12,6 +12,13 @@ import io.quarkusdroneshop.yata.model.Status;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.util.function.BiPredicate;
+import java.util.Objects;
+import java.util.HashMap;
+import java.time.Duration;
+import java.net.http.HttpResponse;
+import java.net.http.HttpRequest;
+import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -314,7 +321,7 @@ public final class Zap {
                 }
             }
             return parse(config, JSON.readTree(report.toFile()), JSON.readTree(traffic.toFile()), opened, target,
-                    mode, startedAt, feedDate);
+                    mode, startedAt, feedDate, new Anonymous(config)::reads);
         } catch (IOException e) {
             return failed(target, startedAt, "ZAP を実行できません: " + e.getClass().getSimpleName());
         } finally {
@@ -529,6 +536,15 @@ public final class Zap {
     /** @param opened ブラウザで開いた # の画面 (screens.js の出力) */
     static EngineResult parse(Config c, JsonNode report, JsonNode har, JsonNode opened, String target, String mode,
                               String startedAt, String feedDate) {
+        return parse(c, report, har, opened, target, mode, startedAt, feedDate, (url, value) -> true);
+    }
+
+    /**
+     * @param exposed 個人情報らしい値を、ログインせずに読めるか (読めるか分からない場合も true)。
+     *                ログインで守られた画面の個人情報は指摘にしない。ログインがない対象では使わない
+     */
+    static EngineResult parse(Config c, JsonNode report, JsonNode har, JsonNode opened, String target, String mode,
+                              String startedAt, String feedDate, BiPredicate<URI, String> exposed) {
         URI base = URI.create(c.baseUrl());
         String loginPath = c.login() == null ? null : URI.create(c.login().pageUrl()).getPath();
         List<Screens.Visit> visits = new ArrayList<>();
@@ -586,7 +602,11 @@ public final class Zap {
                 visits.add(new Screens.Visit(url.getPath(), state));
             }
             if (status / 100 == 2 && (type.startsWith("text/") || type.startsWith("application/json"))) {
-                for (JapanesePii.Hit hit : JapanesePii.find(body)) {
+                List<JapanesePii.Hit> hits = JapanesePii.find(body);
+                if (!hits.isEmpty() && c.login() != null && !exposed.test(url, null)) {
+                    hits = List.of();
+                }
+                for (JapanesePii.Hit hit : hits) {
                     Finding f = Finding.of(ENGINE, "WEB-PII", hit.severity(), "web://" + Screens.normalize(url.getPath()),
                             "応答に日本の個人情報らしい値がある (" + hit.kind() + ")",
                             Map.of("component", "jp " + hit.kind(), "count", hit.count()));
@@ -652,7 +672,11 @@ public final class Zap {
                     if (url == null || elsewhere.contains(instance.path("uri").asText().split("\\?", 2)[0])) {
                         continue;
                     }
-                    // 証拠の文字列には値が入るので読まない。クエリも捨てる
+                    // 証拠の文字列には値が入るので、ログインなしで読めるかの確認だけに使い、結果には入れない。クエリも捨てる
+                    if (check.equals("WEB-PII") && c.login() != null
+                            && !exposed.test(url, instance.path("evidence").asText(""))) {
+                        continue;
+                    }
                     // Cookie の指摘は、どの Cookie かが分からないと直せないので、名前だけを残す
                     String name = check.equals("WEB-COOKIE") ? instance.path("param").asText("") : "";
                     Finding f = Finding.of(ENGINE, check, severity, "web://" + Screens.normalize(url.getPath()),
@@ -688,6 +712,51 @@ public final class Zap {
                         scope.contains("screen:" + e.getKey()), List.copyOf(e.getValue()))).toList());
         return new EngineResult(ENGINE, report.path("@version").asText("unknown"), feedDate, mode, startedAt, checks,
                 List.copyOf(findings.values()), List.copyOf(scope), List.of(), coverage);
+    }
+
+    /** ログインせずに GET で開いて、個人情報らしい値が返るかを確かめる。応答は残さない。 */
+    private static final class Anonymous {
+
+        private final String loginPath;
+        private final HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER)
+                .connectTimeout(Duration.ofSeconds(5)).build();
+        private final Map<String, Boolean> seen = new HashMap<>();
+
+        Anonymous(Config c) {
+            loginPath = c.login() == null ? null : URI.create(c.login().pageUrl()).getPath();
+        }
+
+        boolean reads(URI url, String value) {
+            return seen.computeIfAbsent(url + "\n" + value, k -> read(url, value, 3));
+        }
+
+        private boolean read(URI url, String value, int hops) {
+            try {
+                var response = http.send(HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(10)).GET().build(),
+                        HttpResponse.BodyHandlers.ofString());
+                int status = response.statusCode();
+                if (status == 401 || status == 403 || status == 404) {
+                    return false;
+                }
+                if (status / 100 == 3) {
+                    URI to = url.resolve(response.headers().firstValue("location").orElse(""));
+                    // ログインの画面や別のサイトへ送られるのは、守られている
+                    return Objects.equals(to.getAuthority(), url.getAuthority()) && !to.getPath().equals(loginPath)
+                            && (hops == 0 || read(to, value, hops - 1));
+                }
+                if (status / 100 != 2) {
+                    return true;
+                }
+                return !JapanesePii.find(response.body()).isEmpty()
+                        || value != null && !value.isEmpty() && response.body().contains(value);
+            } catch (IOException | IllegalArgumentException e) {
+                // 確かめられないときは、指摘を残す
+                return true;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return true;
+            }
+        }
     }
 
     private static boolean isLoginCallback(URI url) {

@@ -263,3 +263,7 @@ fieldset.part .url-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-sta
 .reasons li.r-fix{border-left-color:#c0261b}.reasons li.r-fix .tag{background:#c0261b;color:#fff}
 .reasons li.r-check{border-left-color:#d96500}.reasons li.r-check .tag{background:#fdebd5;color:#8a3f00}
 .reasons li.r-note{color:#52606d;border-left-color:#c5ccd5}
+.fold summary{cursor:pointer}.fold summary h3{display:inline;margin:0 8px 0 4px}
+.fold{margin-top:24px;padding-top:16px;border-top:1px solid #e3e8ee}
+/* リンクのサブメニューは下線だけ。切り替えボタンの角丸の背景は付けない */
+.tabs:has(> a){background:none;border-radius:0;padding:0;width:auto}

@@ -26,7 +26,7 @@ record Guidance(String about, String impact, String fix, String cwe, String owas
             Map.entry("WEB-COOKIE", new Guidance("Cookie に守りの属性がありません。",
                     "Cookie が盗まれたり、他のサイトからの要求に使われたりする恐れがあります。",
                     "セッションの Cookie に HttpOnly、Secure、SameSite を付けます。", "CWE-1004 / CWE-614", MISCONFIG)),
-            Map.entry("WEB-PII", new Guidance("応答に、個人情報らしい形の値があります。",
+            Map.entry("WEB-PII", new Guidance("応答に、個人情報らしい形の値があります。ログインがある対象では、ログインせずに読める場所だけを指摘します。",
                     "本物の値なら、情報の漏えいになります。",
                     "画面に必要な項目だけを返し、番号は一部を伏せて表示します。テスト用の値かどうかも確かめます。",
                     "CWE-359", ACCESS)),

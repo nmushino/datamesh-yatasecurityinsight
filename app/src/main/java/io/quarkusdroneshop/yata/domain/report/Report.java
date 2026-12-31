@@ -296,6 +296,7 @@ public final class Report {
         String sub = old ? "Yata Security Insight レポート" : "Yata Security Insight 診断レポート";
         // 高は赤、中はオレンジ。判定は色で塗る。以前のレポートにも効くように、表示の時に足す
         out = out.replace("</style>", """
+                .cover { display: flex; flex-direction: column } .cover > table { margin-top: auto }
                 td.sh { color: #c0261b; font-weight: bold } td.sm { color: #d96500; font-weight: bold }
                 p.verdict.bad { background: #c0261b; border-color: #c0261b; color: #fff; font-size: 28px }
                 p.verdict.good { background: #1a7f4b; border-color: #1a7f4b; color: #fff; font-size: 28px }

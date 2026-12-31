@@ -382,7 +382,7 @@ function screenCards(r) {
   return [
     card('画面の一覧と評価表', h('p', { class: 'muted' }, '高・中・低は、その画面の指摘の最も高い重要度。○ は指摘なし、− は調べていません。'),
       h('div', { class: 'matrix' }, table(['画面', ...columns.map(c => c[1])], screens.map(s => [h('span', { class: 'screenname' }, icon(SCREEN), s.path), ...columns.map(c => cell(s, c[0]))]))),
-      others.length > 0 && h('div', {}, h('h3', {}, '画面以外の指摘'),
+      others.length > 0 && h('details', { class: 'fold' }, h('summary', {}, h('h3', {}, '画面以外の指摘'), h('span', { class: 'muted' }, `${others.length}件`)),
         h('p', { class: 'muted' }, '画面に結び付かないため、上の表には出ません。合否には含まれます。'),
         table(['重要度', '指摘', '場所', '修正の連絡'], others.map(f => [badge(f.finding.severity),
           link(`#finding/${r.id}/${f.engine}/${f.finding.fingerprint}`, f.finding.summary), f.finding.location, fixMark(f.fix)])))),
