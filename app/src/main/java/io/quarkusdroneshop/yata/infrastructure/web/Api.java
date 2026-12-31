@@ -7,6 +7,7 @@ import io.quarkusdroneshop.yata.infrastructure.ai.Advisor;
 import io.quarkusdroneshop.yata.domain.verdict.Judge;
 import io.quarkusdroneshop.yata.domain.verdict.Kind;
 import io.quarkusdroneshop.yata.infrastructure.data.Db;
+import io.quarkusdroneshop.yata.infrastructure.data.Permissions;
 import io.quarkusdroneshop.yata.infrastructure.data.FixNotices;
 import io.quarkusdroneshop.yata.infrastructure.run.Targets;
 import jakarta.ws.rs.BadRequestException;
@@ -554,13 +555,50 @@ public class Api {
         db.audit(caller.name(), "影響シミュレーションを初期値に戻す", null, null);
     }
 
+    /** 監査に出す証跡。期待値の版と承認者、試した組、判定、除外、修正の連絡をまとめる。値は含まない。 */
+    @GET
+    @Path("/targets/{name}/evidence")
+    public Response evidence(@PathParam("name") String name) {
+        Map<String, Object> target = caller.target(name);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("target", name);
+        out.put("site", target.get("site"));
+        out.put("environment", target.get("environment"));
+        out.put("generatedAt", java.time.OffsetDateTime.now().toString());
+        out.put("generatedBy", caller.name());
+        out.put("permissionVersions", Db.JSON.convertValue(Permissions.versions(db, name), List.class));
+        Map<String, Object> last = db.first("SELECT id, mode, evaluated_at, outcome, policy_version, verdict, results "
+                + "FROM run WHERE target = ? ORDER BY id DESC LIMIT 1", name);
+        if (last != null) {
+            List<Object> reach = new ArrayList<>();
+            List<Map<String, Object>> engines = new ArrayList<>();
+            Db.tree(last.remove("results")).forEach(r -> {
+                engines.add(Map.of("engine", r.path("engine").asText(), "version", r.path("engineVersion").asText(),
+                        "startedAt", r.path("startedAt").asText()));
+                r.path("reach").forEach(c -> reach.add(Db.JSON.convertValue(c, Map.class)));
+            });
+            last.put("engines", engines);
+            last.put("reach", reach);
+        }
+        out.put("latestRun", last);
+        out.put("exclusions", db.query("SELECT engine, fingerprint, reason, expires, status, requested_by, approved_by, "
+                + "self_approved FROM exclusion WHERE target = ? ORDER BY id", name));
+        out.put("fixReports", db.query("SELECT mode, engine, fingerprint, reported_by, reported_on, recorded_by "
+                + "FROM fix_notice WHERE target = ?", name));
+        return Response.ok(out).header("Content-Disposition", "attachment; filename=yata-evidence-" + name + ".json")
+                .build();
+    }
+
     @GET
     @Path("/rules")
     public Map<String, Object> rules() {
         caller.access();
         Map<String, Object> rules = new LinkedHashMap<>();
         rules.put("version", Judge.POLICY_VERSION);
-        rules.put("conditions", List.of("「高」の指摘がない (承認された除外を除く)", "調べた画面が 90% 以上",
+        var saved = db.first("SELECT value FROM setting WHERE key = 'coverage_min'");
+        int min = saved == null ? Judge.MIN_COVERAGE_PERCENT : Integer.parseInt((String) saved.get("value"));
+        rules.put("coverageMin", min);
+        rules.put("conditions", List.of("「高」の指摘がない (承認された除外を除く)", "調べた画面が " + min + "% 以上",
                 "イメージの署名を確かめられる", "必要な確認がすべて実行できている (できなければ「判定できない」)",
                 "脆弱性情報の日付: Trivy と RHACS は3日以内、ZAP のルールは14日以内", "結果が7日以内のもの",
                 "手元モードの結果は「参考」"));

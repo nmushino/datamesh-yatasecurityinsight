@@ -198,11 +198,18 @@ const Imports = async name => {
       if (!confirm(translated('取り込んだ結果と、その指摘を消します。過去のレポートは残ります。よろしいですか？'))) return;
       await api(`/admin/targets/${name}/imports/${kind}`, 'DELETE');
     }, 'danger')));
-  const scap = file('.xml'), rox = file('.json'), digest = h('input', { placeholder: 'sha256:…' });
+  const scap = file('.xml'), rox = file('.json'), sarif = file('.sarif,.json'), sarifDay = date('検査した日'),
+    counted = h('input', { type: 'checkbox', checked: !!saved.sarif }), digest = h('input', { placeholder: 'sha256:…' });
   const scanned = date('検査した日'), feed = date('脆弱性情報の日付');
   return card('外部の検査の結果', h('p', {}, '取り込んだ結果は、次の診断から判定とレポートに入ります。'),
     block('openscap', 'OpenSCAP', 'oscap や Compliance Operator の結果 (XCCDF の results か ARF)', scap, [], () => ({})),
     block('rhacs', 'Red Hat Advanced Cluster Security', 'roxctl image scan --output json の出力', rox,
       [h('label', {}, 'イメージの sha256', digest), h('label', {}, '検査した日', scanned), h('label', {}, '脆弱性情報の日付', feed)],
-      () => ({ digest: digest.value, scannedOn: scanned.value, feedDate: feed.value })));
+      () => ({ digest: digest.value, scannedOn: scanned.value, feedDate: feed.value })),
+    block('sarif', '他の道具 (SARIF)', 'SARIF 2.1.0 のファイル。指摘の本文とコードの抜き出しは読みません。', sarif,
+      [h('label', {}, '検査した日', sarifDay), h('label', { class: 'pick' }, counted, '合否に入れる (入れない場合は参考の表示だけ)')],
+      () => ({ scannedOn: sarifDay.value, count: counted.checked })),
+    saved.sarifref && h('div', {}, h('h3', {}, '参考の指摘 (合否に入れていません)'),
+      table(['重要度', '指摘', '場所'], saved.sarifref.list.map(f => [badge(f.severity), f.summary, f.location])),
+      h('div', { class: 'actions' }, button('参考の指摘を消す', async () => { await api(`/admin/targets/${name}/imports/sarif`, 'DELETE'); }, 'danger'))));
 };

@@ -120,3 +120,9 @@ Choose a file under "External scan results" on the target (administrators). It e
 - Results with error or unknown rules, or older than 7 days, are "undetermined".
 - Decompress Compliance Operator ARF files before importing.
 - "Remove" also removes the findings; past reports remain. Files up to 30MB.
+
+## SARIF from other tools, pass conditions, evidence
+
+- **SARIF**: import it under "External scan results" on the target. It is shown for reference only unless you choose "Count in the verdict". Messages and code snippets are not read. Severity comes from `security-severity` (7+ High, 4+ Medium), otherwise `level` (error High, warning Medium).
+- **Pass conditions**: under "Rules", administrators can change the minimum screen coverage (50 to 100%). Verdicts made with a value other than 90% carry it in the rule version. The zero-High condition cannot be changed.
+- **Evidence**: "Audit evidence" on the target exports a JSON with permission table versions and approvers, pairs tried in the latest scan, verdict, exclusions and fix reports.

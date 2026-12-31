@@ -262,9 +262,15 @@ function screenCards(r) {
     return h('span', { class: 's ' + (ran ? 'OK' : 'NONE'), title: ran ? '指摘なし' : '調べていません' }, ran ? '○' : '−');
   };
   const { byPath, roots, children } = screenTree(screens);
+  // OS や部品の指摘は画面に結び付かないので、表の下に分けて出す
+  const others = r.findings.filter(f => f.diff !== 'resolved' && !f.finding.location.startsWith('web://'));
   return [
     card('画面の一覧と評価表', h('p', { class: 'muted' }, '高・中・低は、その画面の指摘の最も高い重要度。○ は指摘なし、− は調べていません。'),
-      h('div', { class: 'matrix' }, table(['画面', ...columns.map(c => c[1])], screens.map(s => [h('span', { class: 'screenname' }, icon(SCREEN), s.path), ...columns.map(c => cell(s, c[0]))])))),
+      h('div', { class: 'matrix' }, table(['画面', ...columns.map(c => c[1])], screens.map(s => [h('span', { class: 'screenname' }, icon(SCREEN), s.path), ...columns.map(c => cell(s, c[0]))]))),
+      others.length > 0 && h('div', {}, h('h3', {}, '画面以外の指摘'),
+        h('p', { class: 'muted' }, '画面に結び付かないため、上の表には出ません。合否には含まれます。'),
+        table(['重要度', '指摘', '場所'], others.map(f => [badge(f.finding.severity),
+          link(`#finding/${r.id}/${f.engine}/${f.finding.fingerprint}`, f.finding.summary), f.finding.location])))),
     card('画面遷移', h('p', { class: 'muted' }, '画面の中のリンクから作った図です。各画面は1回だけ描きます。ボタンやフォームでの移動は含みません。'),
       h('div', { class: 'legend' }, h('span', { class: 'key seen' }, '調べた画面'), h('span', { class: 'key missed' }, '調べられなかった画面')),
       screenMap(byPath, roots, children))];
@@ -423,6 +429,8 @@ const pages = {
     }, 'primary')),
     card(null, h('p', {}, `サイト: ${t.site} / 環境: ${t.environment} / 状態: ${STATUS[t.status]}`)),
     me.admin && await Imports(t.name),
+    card('監査に出す証跡', h('p', { class: 'muted' }, '権限の表の版と承認者、最新の診断で試した組、判定、除外、修正の連絡をまとめた JSON です。値は含みません。'),
+      h('div', { class: 'actions' }, h('a', { class: 'button', href: `/api/targets/${t.name}/evidence` }, '証跡をダウンロード'))),
     t.config && card('設定', h('pre', {}, JSON.stringify(t.config, null, 2)),
       me.admin && t.environment === '検証' && h('p', {}, link('#settings/' + t.name, '設定を編集する'))),
     t.ownership_token && (t.config.web || t.config.mcp || t.config.postgres || t.config.iceberg) && card('所有の確認',
@@ -711,9 +719,11 @@ const pages = {
   async rules() {
     const r = await api('/rules');
     return [title('ルール設定'), card('合格の条件 (版 ' + r.version + ')', h('ul', {}, r.conditions.map(c => h('li', {}, c))),
-      h('p', { class: 'muted' }, 'この版では、条件を画面から変えられません。')),
+      me.admin ? form([field('画面の割合の下限 (%)', 'percent', { type: 'number', min: '50', max: '100', value: r.coverageMin })],
+        '下限を保存', v => api('/admin/coverage-min', 'PUT', { percent: Number(v.percent) }))
+        : h('p', { class: 'muted' }, '画面の割合の下限は、管理者が変えられます。')),
       card('必要な確認', table(['種類', '確認'], Object.entries(r.checks).map(([k, v]) => [
-        { WEB: '画面', IMAGE: 'イメージ', KAFKA: 'Kafka' }[k], v.join('、')])))];
+        { WEB: '画面', API: 'API', MCP: 'MCP', POSTGRES: 'Postgres', ICEBERG: 'Iceberg', IMAGE: 'イメージ', KAFKA: 'Kafka', OS: 'OS' }[k] || k, v.join('、')])))];
   },
 
   async schedules() {

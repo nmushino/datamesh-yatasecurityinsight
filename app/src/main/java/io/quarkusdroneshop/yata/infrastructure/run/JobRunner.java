@@ -150,7 +150,7 @@ public class JobRunner {
             // 取り込んだ外部の検査の結果も、判定に入れる
             List<EngineResult> all = new ArrayList<>(results);
             boolean os = false;
-            for (String kind : new String[] {"openscap", "rhacs"}) {
+            for (String kind : new String[] {"openscap", "rhacs", "sarif"}) {
                 Map<String, Object> imported = db.first("SELECT value FROM setting WHERE key = ?",
                         "import:" + kind + ":" + target);
                 if (imported != null) {

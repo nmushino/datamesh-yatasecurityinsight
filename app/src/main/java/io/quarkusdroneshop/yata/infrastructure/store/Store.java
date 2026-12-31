@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agroal.api.AgroalDataSource;
+import io.quarkusdroneshop.yata.domain.verdict.Judge;
 import io.quarkusdroneshop.yata.domain.finding.Diff;
 import io.quarkusdroneshop.yata.domain.finding.OpenFinding;
 import io.quarkusdroneshop.yata.domain.verdict.Verdict;
@@ -132,6 +133,15 @@ public class Store {
     }
 
     /** 承認されて期限内の除外。 */
+    /** 調べた画面の割合の下限。保存がなければ初期値。 */
+    public int minCoverage() throws SQLException {
+        try (var c = dataSource.getConnection();
+             var p = c.prepareStatement("SELECT value FROM setting WHERE key = 'coverage_min'");
+             var r = p.executeQuery()) {
+            return r.next() ? Integer.parseInt(r.getString(1)) : Judge.MIN_COVERAGE_PERCENT;
+        }
+    }
+
     public Set<String> excluded(String target) throws SQLException {
         try (Connection c = dataSource.getConnection()) {
             schema(c);

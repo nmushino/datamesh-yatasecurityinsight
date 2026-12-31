@@ -165,3 +165,4 @@ td a[href^="#target/"]{white-space:nowrap}.failed-row{min-width:11em}
 label.pick { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; white-space: nowrap; }
 label.pick input { width: auto; }
 .ops a.button.pill { border-radius: 999px; text-align: center; justify-content: center; }
+.grid label.pick { white-space: normal; }

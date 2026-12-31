@@ -22,7 +22,7 @@ public final class Judge {
 
     public static final String POLICY_VERSION = "2026-12-31.6";
 
-    private static final int MIN_COVERAGE_PERCENT = 90;
+    public static final int MIN_COVERAGE_PERCENT = 90;
     /** 脆弱性情報とルールの日付を確かめるエンジンと、許す古さ。 */
     private static final Map<String, Duration> MAX_FEED_AGE = Map.of("trivy", Duration.ofDays(3),
             "rhacs", Duration.ofDays(3), "zap", Duration.ofDays(14));
@@ -43,6 +43,13 @@ public final class Judge {
     /** @param excluded 承認された除外の指摘 ({@link #key})。件数に入れない */
     public static Verdict judge(Set<Kind> kinds, boolean local, List<EngineResult> results,
                                 List<OpenFinding> unconfirmed, OffsetDateTime now, Set<String> excluded) {
+        return judge(kinds, local, results, unconfirmed, now, excluded, MIN_COVERAGE_PERCENT);
+    }
+
+    /** @param minCoverage 調べた画面の割合の下限。変えられる条件はこれだけ */
+    public static Verdict judge(Set<Kind> kinds, boolean local, List<EngineResult> results,
+                                List<OpenFinding> unconfirmed, OffsetDateTime now, Set<String> excluded,
+                                int minCoverage) {
         Set<String> required = new LinkedHashSet<>();
         List<String> notApplicable = new ArrayList<>();
         for (Kind kind : Kind.values()) {
@@ -86,8 +93,8 @@ public final class Judge {
                     .orElse(null);
             if (coverage == null || coverage.total() == 0) {
                 undetermined.add("調べた画面の割合が分かりません");
-            } else if (coverage.examined() * 100 < coverage.total() * MIN_COVERAGE_PERCENT) {
-                fail.add("調べた画面が " + MIN_COVERAGE_PERCENT + "% 未満です (" + coverage.examined() + " / "
+            } else if (coverage.examined() * 100 < coverage.total() * minCoverage) {
+                fail.add("調べた画面が " + minCoverage + "% 未満です (" + coverage.examined() + " / "
                         + coverage.total() + ")");
             }
         }
@@ -135,7 +142,8 @@ public final class Judge {
             reasons.add("手元モードの結果を含むため、参考扱いです");
         }
         return new Verdict(outcome, reasons, checks, notApplicable, Collections.unmodifiableMap(counts),
-                POLICY_VERSION);
+                minCoverage == MIN_COVERAGE_PERCENT ? POLICY_VERSION
+                        : POLICY_VERSION + " (画面 " + minCoverage + "%)");
     }
 
     public static String key(String engine, Finding finding) {

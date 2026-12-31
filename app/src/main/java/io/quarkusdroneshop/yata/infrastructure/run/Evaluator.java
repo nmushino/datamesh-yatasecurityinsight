@@ -35,9 +35,10 @@ public class Evaluator {
         OffsetDateTime now = OffsetDateTime.now().truncatedTo(ChronoUnit.SECONDS);
         boolean local = mode.equals("local");
         Set<String> excluded = store.excluded(target);
+        int minCoverage = store.minCoverage();
         Store.Recorded recorded = store.record(target, mode, now, results, open -> {
             Diff diff = Diff.of(open, results);
-            return new Store.Saved(diff, Judge.judge(kinds, local, results, diff.unconfirmed(), now, excluded));
+            return new Store.Saved(diff, Judge.judge(kinds, local, results, diff.unconfirmed(), now, excluded, minCoverage));
         });
         Store.Saved saved = recorded.saved();
         String html = Report.html("R-" + recorded.run(), target, now.toString(), saved.verdict(), saved.diff(), results);

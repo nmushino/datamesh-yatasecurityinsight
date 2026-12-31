@@ -165,7 +165,7 @@ The first screen is the Dashboard.
 - Target settings can be changed with "Edit" in the list (administrators; site and environment cannot be changed). Postgres, Iceberg, MCP and BOLA are for verification targets only (save the "API test" first for BOLA).
 - `deploy/ci/gate.sh` does not work yet where sign-in is enabled. The Tekton task has not been tried on a cluster.
 - Verified only against local practice environments, not against real platforms on OpenShift.
-- Not yet available: importing permissions from a data catalog (OpenMetadata), importing SARIF from other tools, a recording screen.
+- Not yet available: importing permissions from a data catalog (OpenMetadata), a recording screen.
 
 ## Documentation
 

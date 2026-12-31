@@ -2,6 +2,7 @@ package io.quarkusdroneshop.yata.infrastructure.web;
 
 import io.quarkusdroneshop.yata.model.EngineResult;
 import io.quarkusdroneshop.yata.infrastructure.engine.Rhacs;
+import io.quarkusdroneshop.yata.infrastructure.engine.SarifImport;
 import io.quarkusdroneshop.yata.infrastructure.engine.OpenScap;
 import io.quarkusdroneshop.yata.infrastructure.run.Targets;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -116,7 +117,8 @@ public class AdminApi {
         }
         db.update("DELETE FROM setting WHERE key IN (?, ?, ?)", "apitest:" + name, "permissions:" + name,
                 "mcppin:" + name);
-        db.update("DELETE FROM setting WHERE key IN (?, ?)", "import:openscap:" + name, "import:rhacs:" + name);
+        db.update("DELETE FROM setting WHERE key IN (?, ?, ?, ?)", "import:openscap:" + name, "import:rhacs:" + name,
+                "import:sarif:" + name, "import:sarifref:" + name);
         db.update("DELETE FROM setting WHERE key = ?", "permdraft:" + name);
         db.update("DELETE FROM target WHERE name = ?", name);
         db.audit(caller.name(), "対象の削除", name, null);
@@ -152,7 +154,7 @@ public class AdminApi {
             values.add(name);
         }
         db.query(sql.append(" SELECT 1 AS x").toString(), values.toArray());
-        for (String prefix : new String[] {"apitest:", "permissions:", "mcppin:", "permdraft:", "import:openscap:", "import:rhacs:"}) {
+        for (String prefix : new String[] {"apitest:", "permissions:", "mcppin:", "permdraft:", "import:openscap:", "import:rhacs:", "import:sarif:", "import:sarifref:"}) {
             db.update("UPDATE setting SET key = ? WHERE key = ?", prefix + to, prefix + name);
         }
         db.audit(caller.name(), "対象の名前の変更", to, "変更前: " + name);
@@ -202,9 +204,9 @@ public class AdminApi {
     }
 
     /** 外部の検査の結果。次の診断から判定に入る。content はファイルの中身。 */
-    public record Imported(String content, String digest, String scannedOn, String feedDate) {}
+    public record Imported(String content, String digest, String scannedOn, String feedDate, Boolean count) {}
 
-    private static final List<String> IMPORTS = List.of("openscap", "rhacs");
+    private static final List<String> IMPORTS = List.of("openscap", "rhacs", "sarif");
 
     @GET
     @Path("/targets/{name}/imports")
@@ -212,7 +214,7 @@ public class AdminApi {
         caller.admin();
         caller.target(name);
         Map<String, Object> out = new LinkedHashMap<>();
-        for (String kind : IMPORTS) {
+        for (String kind : List.of("openscap", "rhacs", "sarif", "sarifref")) {
             Map<String, Object> row = db.first("SELECT value FROM setting WHERE key = ?", "import:" + kind + ":" + name);
             if (row != null) {
                 com.fasterxml.jackson.databind.JsonNode saved;
@@ -221,8 +223,13 @@ public class AdminApi {
                 } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
                     throw new IllegalStateException(e);
                 }
-                out.put(kind, Map.of("startedAt", saved.path("startedAt").asText(),
-                        "findings", saved.path("findings").size()));
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("startedAt", saved.path("startedAt").asText());
+                entry.put("findings", saved.path("findings").size());
+                if (kind.equals("sarifref")) {
+                    entry.put("list", Db.JSON.convertValue(saved.path("findings"), List.class));
+                }
+                out.put(kind, entry);
             }
         }
         return out;
@@ -240,6 +247,8 @@ public class AdminApi {
         try {
             if (kind.equals("openscap")) {
                 result = OpenScap.parse(body.content(), mode);
+            } else if (kind.equals("sarif")) {
+                result = SarifImport.parse(Db.JSON.readTree(body.content()), mode, day(body.scannedOn()));
             } else {
                 String digest = body.digest() == null || body.digest().isBlank() ? null : body.digest().strip();
                 if (Db.tree(target.get("config")).has("image") && (digest == null || !digest.matches("sha256:[0-9a-f]{64}"))) {
@@ -251,10 +260,20 @@ public class AdminApi {
         } catch (IllegalArgumentException e) {
             throw new BadRequestException(e.getMessage());
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-            throw new BadRequestException("roxctl image scan の JSON ではありません");
+            throw new BadRequestException("JSON を読めません");
+        }
+        String stored = kind;
+        if (kind.equals("sarif")) {
+            // 合否に入れないものは参考。入れ方を変えたら、もう一方は残さない
+            stored = Boolean.TRUE.equals(body.count()) ? "sarif" : "sarifref";
+            db.update("DELETE FROM setting WHERE key = ?", "import:" + (stored.equals("sarif") ? "sarifref:" : "sarif:") + name);
+            if (stored.equals("sarifref")) {
+                db.update("DELETE FROM fix_notice WHERE target = ? AND engine = 'sarif'", name);
+                db.update("DELETE FROM finding WHERE target = ? AND engine = 'sarif'", name);
+            }
         }
         db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                "import:" + kind + ":" + name, Db.tree(Db.JSON.valueToTree(result)).toString());
+                "import:" + stored + ":" + name, Db.tree(Db.JSON.valueToTree(result)).toString());
         db.audit(caller.name(), "検査の結果の取り込み", name, kind);
     }
 
@@ -263,7 +282,7 @@ public class AdminApi {
     public void removeImport(@PathParam("name") String name, @PathParam("kind") String kind) {
         caller.admin();
         caller.target(name);
-        db.update("DELETE FROM setting WHERE key = ?", "import:" + kind + ":" + name);
+        db.update("DELETE FROM setting WHERE key IN (?, ?)", "import:" + kind + ":" + name, "import:" + kind + "ref:" + name);
         // 残すと「未確認」のままになり、判定できなくなる。過去の診断のレポートは残る
         db.update("DELETE FROM fix_notice WHERE target = ? AND engine = ?", name, kind);
         db.update("DELETE FROM finding WHERE target = ? AND engine = ?", name, kind);
@@ -277,6 +296,21 @@ public class AdminApi {
         } catch (java.time.format.DateTimeParseException e) {
             throw new IllegalArgumentException("日付を指定してください");
         }
+    }
+
+    public record Coverage(int percent) {}
+
+    /** 合格の条件のうち、変えられるのは画面の割合の下限だけ。 */
+    @PUT
+    @Path("/coverage-min")
+    public void coverageMin(Coverage body) {
+        caller.admin();
+        if (body == null || body.percent() < 50 || body.percent() > 100) {
+            throw new BadRequestException("画面の割合の下限は、50 から 100 です");
+        }
+        db.update("INSERT INTO setting (key, value) VALUES ('coverage_min', ?) ON CONFLICT (key) DO UPDATE "
+                + "SET value = excluded.value", String.valueOf(body.percent()));
+        db.audit(caller.name(), "合格の条件の変更", null, "画面の割合の下限 " + body.percent() + "%");
     }
 
     public record Screenshots(boolean on) {}
