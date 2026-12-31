@@ -172,6 +172,8 @@ public final class Zap {
     private static final Pattern FOUND = Pattern.compile("^Job (spider|spiderAjax) found (\\d+) URLs");
     /** httplog.js が出す行。 */
     private static final Pattern REQUEST = Pattern.compile("YATA-HTTP ([A-Z]+) (/\\S{0,200}) (\\d{3})(?: (/\\S{0,200}))?");
+    /** httplog.js が出す、画面の中のリンクの行。 */
+    private static final Pattern LINK = Pattern.compile("YATA-LINK (/\\S{0,200}) (/\\S{0,200})");
     /** screens.js が出す行。パスだけで、値は含まない。 */
     private static final Pattern OPENED = Pattern.compile("YATA-SCREEN (/\\S{0,200})");
 
@@ -241,6 +243,10 @@ public final class Zap {
                     if (sent.find()) {
                         stage.accept("> " + sent.group(1) + " " + Screens.normalize(sent.group(2)) + " → "
                                 + sent.group(3) + (sent.group(4) == null ? "" : " ← " + Screens.normalize(sent.group(4))));
+                    } else if (LINK.matcher(line).find()) {
+                        Matcher link = LINK.matcher(line);
+                        link.find();
+                        stage.accept("> リンク " + Screens.normalize(link.group(1)) + " ⇒ " + Screens.normalize(link.group(2)));
                     } else if (line.startsWith("Job ") && !line.contains(" set ")) {
                         stage.accept("> " + line);
                     }

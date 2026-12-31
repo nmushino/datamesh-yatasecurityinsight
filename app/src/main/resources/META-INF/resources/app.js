@@ -291,6 +291,8 @@ function liveScreens(job, lines) {
   const state = path => path === current ? 'now' : turned.has(path) ? 'missed' : done.has(path) ? 'seen' : 'waiting';
   // 記録の参照元 (どの画面から来たか) も線にする。初めての診断でも、つながりが出る
   const came = lines.map(l => / GET (\/\S*) → \d+ ← (\/\S*)/.exec(l)).filter(Boolean).map(m => [normalize(m[2]), normalize(m[1])]);
+  // 開いた画面の中のリンクも線にする
+  came.push(...lines.map(l => / リンク (\/\S*) ⇒ (\/\S*)/.exec(l)).filter(Boolean).map(m => [normalize(m[1]), normalize(m[2])]));
   const linked = screens.map(s => ({ ...s,
     next: [...new Set([...s.next, ...came.filter(([from, to]) => from === s.path && to !== from).map(([, to]) => to)])] }));
   const { byPath, roots, children } = screenTree(linked);
