@@ -151,10 +151,9 @@ const Editor = (() => {
       if (v.repoUrl) out.repo = { url: v.repoUrl, ...(v.repoTokenEnv ? { tokenEnv: v.repoTokenEnv } : {}) };
       return out;
     };
-    // 書き方の例を、空の欄にだけ入れる。保存はしない
-    const examples = { baseUrl: 'https://app.example.com', pageUrl: 'https://app.example.com/login', loggedInText: 'ログアウト',
-      usernameEnv: 'YATA_SECRET_APP_USER', passwordEnv: 'YATA_SECRET_APP_PASSWORD',
-      screens: '/\n/orders\n/orders/1', excludes: '/logout ログアウトするため\n/admin/delete.* データを消すため' };
+    // 手元のダミー (dummy-keycloak) の値を、空の欄にだけ入れる。保存はしない
+    const examples = { baseUrl: 'http://localhost:18504', pageUrl: 'http://localhost:18504/', loggedInText: 'ログイン中',
+      usernameEnv: 'YATA_SECRET_DUMMY_USER', passwordEnv: 'YATA_SECRET_DUMMY_PASSWORD', excludes: '/logout ログアウトする' };
     const sample = () => Object.entries(examples).forEach(([k, v]) => { if (!boxes[k].value.trim()) boxes[k].value = v; });
     // Git は、画面の診断を補う任意の項目。同じ欄の下に置く
     groups.web.append(part('ソースコード (任意。渡すと、依存する部品と秘密情報も調べます)',
@@ -419,7 +418,7 @@ function recordBox(name, boxes) {
           .map(p => `^${p.path.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}$ 操作の記録から除外`));
         say(translated(registered ? '欄に入れました。確かめてから「保存」を押します' : '欄に入れました。確かめてから「登録する」を押します'));
         idle();
-      } }, translated('欄に入れる')));
+      } }, translated('登録する画面に反映')));
   };
   const show = (...children) => { root.replaceChildren(...children); translate(root); };
   idle();
