@@ -90,7 +90,7 @@ pages.dashboard = async () => {
       tile('問題のあるライブラリ', new Set(parts.map(p => p.target + '/' + p.component)).size))),
     overview,
     h('div', { class: 'side-by-side' },
-  card('対象ごと', table(['対象', '最後の判定', '指摘', 'セキュリティリスクの推移 (直近15回)', '最近の傾向'], [...latest].sort((a, b) =>
+  card('診断対象一覧', table(['対象', '最後の判定', '指摘', 'セキュリティリスクの推移 (直近15回)', '最近の傾向'], [...latest].sort((a, b) =>
       new Date(b.evaluated_at) - new Date(a.evaluated_at)).map(t => [link('#target/' + t.name, t.name),
       link('#runs/' + t.run_id, verdictBadge(t.outcome)), counts(t.counts), trend(t.name), direction(t.name)]), '診断の結果がまだありません')),
       card('共通ライブラリ', table(['ライブラリ', 'CVE'],

@@ -455,7 +455,7 @@ const pages = {
         await render();
       }, false) }, icon('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5'), '削除'));
     return [title('診断対象', (me.admin || me.operator) && h('a', { class: 'button primary', href: '#register' }, '診断対象登録')),
-      h('section', { class: 'list' }, h('h2', {}, '登録済みの対象', h('span', { class: 'count' }, `${targets.length}件`)),
+      h('section', { class: 'list' }, h('h2', {}, '登録済みの診断対象', h('span', { class: 'count' }, `${targets.length}件`)),
         table(['対象', 'サイト', '環境', '診断', '登録日時', '操作'], targets.map(t => [
           [h('b', {}, link('#target/' + t.name, t.label || t.name)), t.label && h('span', { class: 'list-id' }, t.name)], t.site,
           t.status === 'ACTIVE' ? t.environment : `${t.environment} (${STATUS[t.status]})`,
