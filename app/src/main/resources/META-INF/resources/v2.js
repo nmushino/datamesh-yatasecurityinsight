@@ -223,7 +223,7 @@ const testPages = {
         table(['場所', '立場'], found.map(f => [f.finding.location, f.finding.evidence.principal || '-']), '漏れる経路は見つかっていません')));
       }
     }
-    return [card('置き場所ごとの状態', table(['置き場所', 'この版での状態'], places.map(([place, , how]) => [place, how]))),
+    return [card('配置先ごとの状態', table(['配置先', '配置先ごとの判断方法'], places.map(([place, , how]) => [place, how]))),
       cards.length ? cards : card(null, h('p', { class: 'muted' }, '到達試験の結果がありません。Kafka、Postgres、Iceberg の対象を診断すると出ます。'))];
   },
 
