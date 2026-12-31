@@ -363,6 +363,7 @@ const pages = {
         await api(`/targets/${t.name}/jobs`, 'POST');
         location.hash = '#progress';
       }, false) }, icon('M8 5v14l11-7z'), '診断する'),
+      me.admin && h('a', { class: 'button pill', href: '#settings/' + t.name }, '編集'),
       me.admin && h('button', { type: 'button', class: 'danger pill', onclick: act(async () => {
         if (!confirm(translated(`対象 ${t.name} を削除します。診断の結果と予定も消え、元に戻せません。`))) return;
         await api('/admin/targets/' + encodeURIComponent(t.name), 'DELETE');
@@ -396,7 +397,7 @@ const pages = {
       field('署名の公開鍵のファイル名', 'publicKey'),
       field('Kafka の試験の設定ファイル名', 'kafka'),
       h('p', {}, link('#kafka-config', 'Kafka の設定ファイルを画面で作る')),
-      ...parts.map(([, part]) => part.node)],
+      h('div', { class: 'editor' }, Editor.layout(parts))],
       '登録する', async v => {
       const config = {};
       if (v.baseUrl) {
@@ -421,8 +422,9 @@ const pages = {
       location.hash = '#progress';
     }, 'primary')),
     card(null, h('p', {}, `サイト: ${t.site} / 環境: ${t.environment} / 状態: ${STATUS[t.status]}`)),
+    me.admin && await Imports(t.name),
     t.config && card('設定', h('pre', {}, JSON.stringify(t.config, null, 2)),
-      me.admin && t.environment === '検証' && h('p', {}, link('#settings/' + t.name, '試験の設定を変える'))),
+      me.admin && t.environment === '検証' && h('p', {}, link('#settings/' + t.name, '設定を編集する'))),
     t.ownership_token && (t.config.web || t.config.mcp || t.config.postgres || t.config.iceberg) && card('所有の確認',
       (t.config.web || t.config.mcp) && h('p', {}, '対象の /.well-known/yata-scan-allowed に、次の値を置きます。'),
       t.config.postgres && h('p', {}, 'Postgres は、データベースの説明 (COMMENT ON DATABASE) に次の値を置きます。'),

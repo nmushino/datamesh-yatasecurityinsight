@@ -159,6 +159,9 @@ td a[href^="#target/"]{white-space:nowrap}.failed-row{min-width:11em}
 
 /* 試験の設定の入力欄 */
 .editor, .grid > .editor { grid-column: 1 / -1; }
+.toggles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; margin-bottom: 8px; }
+.toggles label.pick { white-space: normal; margin: 0; }
 .editor table input:not([type=checkbox]) { min-width: 9em; }
 label.pick { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; white-space: nowrap; }
 label.pick input { width: auto; }
+.ops a.button.pill { border-radius: 999px; text-align: center; justify-content: center; }

@@ -1,11 +1,15 @@
 package io.quarkusdroneshop.yata.infrastructure.web;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
+import io.quarkusdroneshop.yata.domain.permission.Definition;
 import io.quarkusdroneshop.yata.domain.permission.Matrix;
 import io.quarkusdroneshop.yata.infrastructure.ai.Advisor;
 import io.quarkusdroneshop.yata.infrastructure.data.Db;
 import io.quarkusdroneshop.yata.infrastructure.data.Permissions;
 import io.quarkusdroneshop.yata.infrastructure.engine.PostgresScan;
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -17,6 +21,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 
@@ -28,6 +33,8 @@ public class PermissionApi {
     private final Caller caller;
 
     private final Advisor advisor;
+
+    private static final YAMLMapper YAML = new YAMLMapper();
 
     PermissionApi(Db db, Caller caller, Advisor advisor) {
         this.advisor = advisor;
@@ -53,6 +60,7 @@ public class PermissionApi {
         } catch (IOException e) {
             throw new IllegalStateException("下書きを読めません", e);
         }
+        result.put("changes", changes(name, config));
         return result;
     }
 
@@ -67,6 +75,71 @@ public class PermissionApi {
         }
         db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 "permdraft:" + name, Db.JSON.valueToTree(matrix).toString());
+    }
+
+    /** 下書きと、今の期待値の違い。役割の基本を選んでいない下書きは、比べない。 */
+    private List<Definition.Change> changes(String name, PostgresScan.Config config) {
+        Map<String, Object> draft = db.first("SELECT value FROM setting WHERE key = ?", "permdraft:" + name);
+        if (draft == null) {
+            return List.of();
+        }
+        Matrix next;
+        try {
+            next = Db.JSON.readValue((String) draft.get("value"), Matrix.class);
+        } catch (IOException e) {
+            throw new IllegalStateException("下書きを読めません", e);
+        }
+        if (next.roles().stream().anyMatch(r -> r.base() == null)) {
+            return List.of();
+        }
+        Matrix current = current(name);
+        return Definition.changes(current != null ? current.decided()
+                : config.tables().stream().map(t -> new Matrix.Access(t.name(), t.pii(),
+                        t.read() == null ? List.of() : t.read(), t.write() == null ? List.of() : t.write())).toList(), next);
+    }
+
+    private Matrix current(String name) {
+        var versions = Permissions.versions(db, name);
+        return versions.isEmpty() ? null
+                : Db.JSON.convertValue(versions.get(versions.size() - 1).get("matrix"), Matrix.class);
+    }
+
+    public record Source(String content) {}
+
+    /** Git で管理する YAML の定義から下書きを作る。承認 (確定) するまで、判定は変わらない。 */
+    @POST
+    @Path("/{name}/definition")
+    public Map<String, Object> definition(@PathParam("name") String name, Source body) {
+        caller.admin();
+        PostgresScan.Config config = postgres(caller.target(name));
+        if (body == null || body.content() == null || body.content().length() > 200_000) {
+            throw new BadRequestException("定義のファイル (200KB まで) が必要です");
+        }
+        List<String> roles = config.roles().stream().map(PostgresScan.Role::name).toList();
+        Definition.Merged merged;
+        try {
+            // 知らない項目は受け付けない (書き間違いを「指定なし」にしない)
+            Definition definition = YAML.readValue(body.content(), Definition.class);
+            merged = definition.merge(current(name), roles,
+                    config.tables().stream().map(PostgresScan.Table::name).toList());
+            merged.matrix().check(Set.copyOf(roles));
+        } catch (JsonProcessingException e) {
+            throw new BadRequestException("定義を読めません (項目は principals と assets の name、pii、readers、writers です)");
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+        db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                "permdraft:" + name, Db.JSON.valueToTree(merged.matrix()).toString());
+        db.audit(caller.name(), "権限の定義の取り込み", name, null);
+        return Map.of("unmapped", merged.unmapped(), "changes", changes(name, config));
+    }
+
+    @DELETE
+    @Path("/{name}/draft")
+    public void discard(@PathParam("name") String name) {
+        caller.admin();
+        postgres(caller.target(name));
+        db.update("DELETE FROM setting WHERE key = ?", "permdraft:" + name);
     }
 
     public record Sentence(String text, List<String> tables) {}

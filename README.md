@@ -55,10 +55,21 @@ Web、API、データ基盤 (Kafka、Postgres、Iceberg) の弱点を、公開�
 | 製品・ツール | 使う所 | 状況 |
 |---|---|---|
 | [Red Hat Universal Base Image (UBI) 9](https://catalog.redhat.com/software/base-images) | Web のダミー (`ubi9/python-312`)、Tekton のタスク | ダミーは確認済み。取得にログインは不要 |
-| [Red Hat Advanced Cluster Security (RHACS)](https://docs.redhat.com/ja/documentation/red_hat_advanced_cluster_security_for_kubernetes) の `roxctl` | `roxctl image scan --output json` の結果を取り込む | 任意。コマンドだけで、画面からは取り込めません |
+| [Red Hat Advanced Cluster Security (RHACS)](https://docs.redhat.com/ja/documentation/red_hat_advanced_cluster_security_for_kubernetes) | **連携**: `roxctl image scan --output json` の結果を画面から取り込み、判定とレポートに入れる | 任意。サンプルで確認。実際の RHACS の出力では未確認。API での直接の接続はありません |
+| [OpenSCAP](https://www.open-scap.org/) / SCAP Security Guide | **連携**: OS の設定の検査結果 (XCCDF の results、ARF) を画面から取り込む | 任意。サンプルで確認。実際の `oscap` の出力では未確認 |
 | [OpenShift Pipelines](https://docs.redhat.com/ja/documentation/red_hat_openshift_pipelines) (Tekton) | CI の合否 (`deploy/ci/tekton-task.yaml`) | 任意。クラスタでは未確認 |
 | [Streams for Apache Kafka](https://docs.redhat.com/ja/documentation/red_hat_streams_for_apache_kafka) | Kafka の試験の対象 | 手元の Apache Kafka で確認。製品では未確認 |
 | [OpenShift](https://docs.redhat.com/ja/documentation/openshift_container_platform) | 診断の対象を動かす基盤 | Yata を配備する手順は、まだありません |
+
+### RHTSSC、RHACS との関係
+
+[Red Hat Trusted Software Supply Chain (RHTSSC)](https://www.redhat.com/ja/solutions/trusted-software-supply-chain) と RHACS は、部品とイメージを作る流れと、動いているコンテナを守ります。Yata はそれを置き換えず、**動いているアプリ、API、データの権限**を確かめます。結果を1つの判定とレポートにまとめる側です。
+
+| 製品 | 受け持ち | Yata とのつながり |
+|---|---|---|
+| Trusted Artifact Signer (Sigstore) | 成果物への署名と検証の記録 | 公開鍵を指定して、`cosign` でイメージの署名を確かめる。透明性ログの確認は設定で有効にできます。鍵なし (keyless) の署名と、自前の透明性ログの指定には未対応。製品では未確認 |
+| Trusted Profile Analyzer | SBOM と VEX による部品の分析 | **未連携**。SBOM と VEX は取り込みません |
+| Advanced Cluster Security (RHACS) | イメージの脆弱性、配備のポリシー、実行時の検知 | イメージの検査結果 (`roxctl`) を取り込む。ポリシーの違反と実行時の検知は取り込みません |
 
 ## データメッシュで調べる範囲
 
@@ -151,10 +162,10 @@ deploy/dummy.sh up image
 - Kafka の試験は、本番のクラスタには使いません。
 - Connect、Bridge、MirrorMaker の認証、NetworkPolicy、保存データの暗号化、監査ログは調べません。
 - 画面の設定で作れる Kafka の認証方式は、mTLS と SCRAM です。OAuth は手で足します。
-- Postgres、Iceberg、MCP の設定は、対象の登録の画面と、対象の「試験の設定を変える」(管理者、検証環境だけ) で入力します。BOLA も同じ画面です (「API の試験」の保存が先に必要です)。画面、イメージ、Kafka の設定は、登録の後で変えられません。
+- 対象の設定は、一覧の「編集」で直せます (管理者。サイトと環境は変えられません)。Postgres、Iceberg、MCP、BOLA は検証環境の対象だけです (BOLA は「API の試験」の保存が先に必要です)。
 - `deploy/ci/gate.sh` は、ログインを有効にした環境では、まだ使えません。Tekton のタスクは、クラスタでは未確認です。
 - 確かめたのは、手元の練習用の環境です。OpenShift 上の実際の基盤では確かめていません。
-- まだないもの: データカタログからの権限の取り込み、他の道具の SARIF の取り込み、画面からの RHACS の取り込み、記録用の画面。
+- まだないもの: データカタログ (OpenMetadata) からの権限の取り込み、他の道具の SARIF の取り込み、記録用の画面。
 
 ## ドキュメント
 

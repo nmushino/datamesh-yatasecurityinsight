@@ -14,6 +14,7 @@ pages.permissions = async name => {
   const rows = latest ? latest.rows.map(r => ({ ...r, perms: { ...r.perms } }))
     : saved.configured.map(t => ({ name: t.name, pii: t.pii, undecided: false, perms: {} }));
   const root = h('div', { class: 'stack' });
+  const unmapped = sessionStorage.getItem('definition.unmapped');
   let all = false;
 
   const select = (label, value, options, onchange) => h('select', { 'aria-label': label,
@@ -50,6 +51,14 @@ pages.permissions = async name => {
               onchange: e => { row.undecided = e.target.checked; draw(); } }),
             ...roles.map(role => cell(row, role))]), rows.length ? '違う行はありません' : '表がありません。対象から読み込んでください。'),
         chosen && h('p', { class: 'muted' }, `全部で ${rows.length} 表、表示していない ${rows.length - shown.length} 表は基本のとおりです。`)),
+      me.admin && card('定義 (YAML) の取り込み',
+        h('p', { class: 'muted' }, 'Git で管理している「読んでよい人」の定義を選びます。下書きになるだけで、確定するまで診断は変わりません。'),
+        h('input', { type: 'file', accept: '.yaml,.yml', 'aria-label': '定義のファイル', onchange: act(async e => {
+          const file = e.target.files[0];
+          if (!file) return;
+          const result = await api(`/permissions/${encodeURIComponent(name)}/definition`, 'POST', { content: await file.text() });
+          sessionStorage.setItem('definition.unmapped', result.unmapped.join('、'));
+        }) })),
       me.admin && chosen && card('文章から下書き (手元の AI)',
         h('p', { class: 'muted' }, '役割の名前、表の名前、文章だけを手元のモデルに渡します。結果は確定するまで使いません。内容を確かめてください。'),
         h('textarea', { rows: 3, 'aria-label': '文章', placeholder: '注文の表は一般も読める。顧客の表は管理者だけ。',
@@ -104,5 +113,11 @@ pages.permissions = async name => {
       ? `対象: ${name}　確定した版 ${saved.version} (${saved.latest.by}、${time(saved.latest.at)})`
       : `対象: ${name}　まだ確定していません。診断は、登録した設定を使います。`),
     saved.draft && h('p', { class: 'warn' }, '下書きを表示しています。確定するまで、診断には使いません。'),
+    saved.draft && unmapped && h('p', { class: 'warn' }, `役割に対応が付かない名前: ${unmapped}。その表は未定にしました。`),
+    saved.draft && card('今の期待値との違い', table(['表', '違い'], saved.changes.map(c => [c.table, c.text]), '違いはありません'),
+      me.admin && h('div', { class: 'actions' }, h('button', { type: 'button', class: 'danger', onclick: act(() => {
+        sessionStorage.removeItem('definition.unmapped');
+        return api(`/permissions/${encodeURIComponent(name)}/draft`, 'DELETE');
+      }) }, '下書きを捨てる'))),
     root];
 };

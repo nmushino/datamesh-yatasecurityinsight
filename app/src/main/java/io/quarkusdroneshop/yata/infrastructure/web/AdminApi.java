@@ -1,5 +1,8 @@
 package io.quarkusdroneshop.yata.infrastructure.web;
 
+import io.quarkusdroneshop.yata.model.EngineResult;
+import io.quarkusdroneshop.yata.infrastructure.engine.Rhacs;
+import io.quarkusdroneshop.yata.infrastructure.engine.OpenScap;
 import io.quarkusdroneshop.yata.infrastructure.run.Targets;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.quarkusdroneshop.yata.infrastructure.engine.ApiProbe;
@@ -113,6 +116,7 @@ public class AdminApi {
         }
         db.update("DELETE FROM setting WHERE key IN (?, ?, ?)", "apitest:" + name, "permissions:" + name,
                 "mcppin:" + name);
+        db.update("DELETE FROM setting WHERE key IN (?, ?)", "import:openscap:" + name, "import:rhacs:" + name);
         db.update("DELETE FROM setting WHERE key = ?", "permdraft:" + name);
         db.update("DELETE FROM target WHERE name = ?", name);
         db.audit(caller.name(), "対象の削除", name, null);
@@ -148,22 +152,22 @@ public class AdminApi {
             values.add(name);
         }
         db.query(sql.append(" SELECT 1 AS x").toString(), values.toArray());
-        for (String prefix : new String[] {"apitest:", "permissions:", "mcppin:", "permdraft:"}) {
+        for (String prefix : new String[] {"apitest:", "permissions:", "mcppin:", "permdraft:", "import:openscap:", "import:rhacs:"}) {
             db.update("UPDATE setting SET key = ? WHERE key = ?", prefix + to, prefix + name);
         }
         db.audit(caller.name(), "対象の名前の変更", to, "変更前: " + name);
     }
 
     /**
-     * Postgres、Iceberg、MCP の試験の設定を変える。指定した項目だけを置き換え、null は外す。
-     * 画面、イメージ、Kafka の設定は変えない。
+     * 対象の設定を変える。指定した項目だけを置き換え、null は外す。所有確認の値は変えない。
      */
     @PUT
     @Path("/targets/{name}/config")
     public void configure(@PathParam("name") String name, Map<String, Object> body) {
         caller.admin();
         Map<String, Object> target = caller.target(name);
-        if (!"検証".equals(target.get("environment"))) {
+        if (!"検証".equals(target.get("environment"))
+                && body.keySet().stream().anyMatch(List.of("postgres", "iceberg", "mcp")::contains)) {
             throw new BadRequestException("MCP、Postgres、Iceberg の試験は、検証環境の対象だけで設定できます");
         }
         if (db.first("SELECT 1 AS x FROM job WHERE target = ? AND status IN ('QUEUED', 'RUNNING') LIMIT 1", name) != null) {
@@ -172,8 +176,8 @@ public class AdminApi {
         ObjectNode config = (ObjectNode) Db.tree(target.get("config")).deepCopy();
         List<String> changed = new ArrayList<>();
         for (var entry : body.entrySet()) {
-            if (!List.of("postgres", "iceberg", "mcp").contains(entry.getKey())) {
-                throw new BadRequestException("変えられるのは、Postgres、Iceberg、MCP の設定だけです");
+            if (!List.of("web", "image", "kafka", "postgres", "iceberg", "mcp").contains(entry.getKey())) {
+                throw new BadRequestException("知らない項目です: " + entry.getKey());
             }
             var before = config.get(entry.getKey());
             if (entry.getValue() == null) {
@@ -194,7 +198,85 @@ public class AdminApi {
             throw new BadRequestException(e.getMessage());
         }
         db.update("UPDATE target SET config = ?::jsonb WHERE name = ?", config.toString(), name);
-        db.audit(caller.name(), "試験の設定の変更", name, String.join(", ", changed));
+        db.audit(caller.name(), "対象の設定の変更", name, String.join(", ", changed));
+    }
+
+    /** 外部の検査の結果。次の診断から判定に入る。content はファイルの中身。 */
+    public record Imported(String content, String digest, String scannedOn, String feedDate) {}
+
+    private static final List<String> IMPORTS = List.of("openscap", "rhacs");
+
+    @GET
+    @Path("/targets/{name}/imports")
+    public Map<String, Object> imports(@PathParam("name") String name) {
+        caller.admin();
+        caller.target(name);
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (String kind : IMPORTS) {
+            Map<String, Object> row = db.first("SELECT value FROM setting WHERE key = ?", "import:" + kind + ":" + name);
+            if (row != null) {
+                com.fasterxml.jackson.databind.JsonNode saved;
+                try {
+                    saved = Db.JSON.readTree((String) row.get("value"));
+                } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                    throw new IllegalStateException(e);
+                }
+                out.put(kind, Map.of("startedAt", saved.path("startedAt").asText(),
+                        "findings", saved.path("findings").size()));
+            }
+        }
+        return out;
+    }
+
+    @PUT
+    @Path("/targets/{name}/imports/{kind}")
+    public void importResult(@PathParam("name") String name, @PathParam("kind") String kind, Imported body) {
+        caller.admin();
+        var target = caller.target(name);
+        if (!IMPORTS.contains(kind) || body == null || body.content() == null) {
+            throw new BadRequestException("取り込むファイルを指定してください");
+        }
+        EngineResult result;
+        try {
+            if (kind.equals("openscap")) {
+                result = OpenScap.parse(body.content(), mode);
+            } else {
+                String digest = body.digest() == null || body.digest().isBlank() ? null : body.digest().strip();
+                if (Db.tree(target.get("config")).has("image") && (digest == null || !digest.matches("sha256:[0-9a-f]{64}"))) {
+                    throw new IllegalArgumentException("調べたイメージの sha256 を指定してください");
+                }
+                result = Rhacs.parse(Db.JSON.readTree(body.content()), name, digest, mode,
+                        day(body.scannedOn()), day(body.feedDate()));
+            }
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new BadRequestException("roxctl image scan の JSON ではありません");
+        }
+        db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                "import:" + kind + ":" + name, Db.tree(Db.JSON.valueToTree(result)).toString());
+        db.audit(caller.name(), "検査の結果の取り込み", name, kind);
+    }
+
+    @DELETE
+    @Path("/targets/{name}/imports/{kind}")
+    public void removeImport(@PathParam("name") String name, @PathParam("kind") String kind) {
+        caller.admin();
+        caller.target(name);
+        db.update("DELETE FROM setting WHERE key = ?", "import:" + kind + ":" + name);
+        // 残すと「未確認」のままになり、判定できなくなる。過去の診断のレポートは残る
+        db.update("DELETE FROM fix_notice WHERE target = ? AND engine = ?", name, kind);
+        db.update("DELETE FROM finding WHERE target = ? AND engine = ?", name, kind);
+        db.audit(caller.name(), "取り込んだ結果の取り消し", name, kind);
+    }
+
+    private static String day(String value) {
+        try {
+            return java.time.LocalDate.parse(value == null ? "" : value)
+                    .atStartOfDay(java.time.ZoneId.systemDefault()).toOffsetDateTime().toString();
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new IllegalArgumentException("日付を指定してください");
+        }
     }
 
     public record Screenshots(boolean on) {}

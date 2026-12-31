@@ -24,6 +24,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -146,6 +147,17 @@ public class JobRunner {
                     },
                     // 検証環境でなければ撮らない
                     "検証".equals(row.get("environment")) ? (path, png) -> shots.putIfAbsent(path, png) : null);
+            // 取り込んだ外部の検査の結果も、判定に入れる
+            List<EngineResult> all = new ArrayList<>(results);
+            boolean os = false;
+            for (String kind : new String[] {"openscap", "rhacs"}) {
+                Map<String, Object> imported = db.first("SELECT value FROM setting WHERE key = ?",
+                        "import:" + kind + ":" + target);
+                if (imported != null) {
+                    all.add(Db.JSON.readValue((String) imported.get("value"), EngineResult.class));
+                    os |= kind.equals("openscap");
+                }
+            }
             if (db.stopped()) {
                 finish(id, "STOPPED", "緊急停止しました", null);
                 return;
@@ -157,16 +169,19 @@ public class JobRunner {
                     kinds.add(kind);
                 }
             }
+            if (os) {
+                kinds.add(Kind.OS);
+            }
             Integer before = coverage(target);
             Set<String> reachBefore = reached(target);
-            Evaluator.Evaluation evaluation = evaluator.evaluate(target, kinds, results);
+            Evaluator.Evaluation evaluation = evaluator.evaluate(target, kinds, all);
             // 画面キャプチャは、対象ごとに最新の1回分だけ残す
             db.update("DELETE FROM screenshot WHERE run_id IN (SELECT id FROM run WHERE target = ?)", target);
             shots.forEach((path, png) -> db.update("INSERT INTO screenshot (run_id, path, png) VALUES (?, ?, ?)",
                     evaluation.run(), path, png));
             finish(id, "DONE", null, evaluation.run());
-            notifyOf(target, evaluation, before, results);
-            notifyWidened(target, evaluation.run(), reachBefore, results);
+            notifyOf(target, evaluation, before, all);
+            notifyWidened(target, evaluation.run(), reachBefore, all);
             long still = fixes.stillPresent(target,
                     (String) db.first("SELECT mode FROM run WHERE id = ?", evaluation.run()).get("mode"),
                     evaluation.run());

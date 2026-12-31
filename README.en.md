@@ -55,10 +55,21 @@ No Red Hat subscription is needed to run it locally. This is where they apply an
 | Product or tool | Used for | Status |
 |---|---|---|
 | [Red Hat Universal Base Image (UBI) 9](https://catalog.redhat.com/software/base-images) | Web dummies (`ubi9/python-312`), the Tekton task | Verified for the dummies. No login needed to pull |
-| `roxctl` of [Red Hat Advanced Cluster Security (RHACS)](https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_security_for_kubernetes) | Import results of `roxctl image scan --output json` | Optional. Command only; not from the screen |
+| [Red Hat Advanced Cluster Security (RHACS)](https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_security_for_kubernetes) | **Integration**: import `roxctl image scan --output json` from the screen into the verdict and report | Optional. Verified with a sample, not with real RHACS output. No direct API connection |
+| [OpenSCAP](https://www.open-scap.org/) / SCAP Security Guide | **Integration**: import OS configuration scan results (XCCDF results, ARF) from the screen | Optional. Verified with a sample, not with real `oscap` output |
 | [OpenShift Pipelines](https://docs.redhat.com/en/documentation/red_hat_openshift_pipelines) (Tekton) | CI gate (`deploy/ci/tekton-task.yaml`) | Optional. Not tried on a cluster |
 | [Streams for Apache Kafka](https://docs.redhat.com/en/documentation/red_hat_streams_for_apache_kafka) | Target of the Kafka tests | Verified with local Apache Kafka, not with the product |
 | [OpenShift](https://docs.redhat.com/en/documentation/openshift_container_platform) | Platform running the targets | There is no procedure for deploying Yata yet |
+
+### Relationship to RHTSSC and RHACS
+
+[Red Hat Trusted Software Supply Chain (RHTSSC)](https://www.redhat.com/en/solutions/trusted-software-supply-chain) and RHACS protect how components and images are built, and the running containers. Yata does not replace them: it checks **the running application, APIs and data permissions**, and gathers results into one verdict and report.
+
+| Product | Responsibility | Connection with Yata |
+|---|---|---|
+| Trusted Artifact Signer (Sigstore) | Signing artifacts and recording verification | Verifies image signatures with `cosign` and a given public key. The transparency log check can be turned on by configuration. Keyless signatures and pointing to your own log are not supported. Not tried with the product |
+| Trusted Profile Analyzer | Component analysis with SBOM and VEX | **Not connected**. SBOM and VEX are not imported |
+| Advanced Cluster Security (RHACS) | Image vulnerabilities, deployment policies, runtime detection | Imports image scan results (`roxctl`). Policy violations and runtime detection are not imported |
 
 ## What is checked in a data mesh
 
@@ -151,10 +162,10 @@ The first screen is the Dashboard.
 - Kafka tests must not be run against production clusters.
 - Authentication of Connect, Bridge and MirrorMaker, NetworkPolicy, encryption at rest and audit logs are not checked.
 - The settings screen creates Kafka configurations for mTLS and SCRAM. Add OAuth by hand.
-- Postgres, Iceberg and MCP settings are entered on the target registration screen and under "Change test settings" on a target (administrators, verification targets only). BOLA is on the same screen (save the "API test" first). Web, image and Kafka settings cannot be changed after registration.
+- Target settings can be changed with "Edit" in the list (administrators; site and environment cannot be changed). Postgres, Iceberg, MCP and BOLA are for verification targets only (save the "API test" first for BOLA).
 - `deploy/ci/gate.sh` does not work yet where sign-in is enabled. The Tekton task has not been tried on a cluster.
 - Verified only against local practice environments, not against real platforms on OpenShift.
-- Not yet available: importing permissions from a data catalog, importing SARIF from other tools, importing RHACS results from the screen, a recording screen.
+- Not yet available: importing permissions from a data catalog (OpenMetadata), importing SARIF from other tools, a recording screen.
 
 ## Documentation
 

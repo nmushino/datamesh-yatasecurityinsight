@@ -117,5 +117,26 @@ Result screens and reports show, per table and role, whether it could actually r
 
 ## Entering and changing test settings
 
-Postgres, Iceberg and MCP settings are entered in form fields on the target registration screen. Later, change them with "Change test settings" on the target (administrators, verification targets only; not while a scan is running).
+Postgres, Iceberg and MCP settings are entered in form fields on the target registration screen. Later, change them with "Edit" in the target list (administrators, verification targets only; not while a scan is running).
 Add rows for roles, tables and tools, and tick the roles allowed. Column restrictions are written as `email=admin; phone=admin`. Changes are recorded in the operation log.
+
+## Importing a definition of who may read (YAML)
+
+Choose a definition kept in Git on the target's "Permissions" screen; it becomes a draft of the permission table (administrators, Postgres targets). Differences from the current expectation are shown, and scans do not change until you confirm.
+
+```yaml
+principals:        # name in the definition: role of the target
+  sales: general
+assets:
+  - name: public.orders
+    readers: [sales, admin]
+    writers: [admin]
+  - name: public.customers
+    pii: true
+    readers: [admin]
+```
+
+- Tables without `readers`, or with a name that matches no role, are undecided. `readers: []` means nobody may read.
+- Omitting `writers` means nobody may write. Writers must also be listed in `readers`.
+- Tables not in the definition keep their current setting. Files with unknown keys are refused.
+- You choose the file on the screen. Yata does not read a Git repository by itself.

@@ -106,3 +106,17 @@ It checks connection without authentication, the tools each role can see, suspic
 When someone tells you a finding is fixed, record it with "Fix reported" on the finding screen: who reported it, the date and what was done (operators of the site and administrators).
 A report alone does not count as fixed. The next scan sorts it into "Fix confirmed", "Still present" or "Cannot verify". "Still present" raises a notification.
 The result list and the printable report show the status as of the time you view them. Saved scan results and verdicts are not changed.
+
+## Importing external scan results (OpenSCAP, RHACS)
+
+Choose a file under "External scan results" on the target (administrators). It enters the verdict and report from the next scan.
+
+| Import | Example |
+|---|---|
+| OpenSCAP results or ARF | `oscap xccdf eval --profile <profile> --results results.xml <SSG ds file>` |
+| RHACS | `roxctl image scan --image <image> --output json` |
+
+- Failed OpenSCAP rules become findings (high is High, medium is Medium, others Low). Check output is not read.
+- Results with error or unknown rules, or older than 7 days, are "undetermined".
+- Decompress Compliance Operator ARF files before importing.
+- "Remove" also removes the findings; past reports remain. Files up to 30MB.

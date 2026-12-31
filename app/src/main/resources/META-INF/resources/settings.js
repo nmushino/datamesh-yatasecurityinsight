@@ -79,11 +79,58 @@ const Editor = (() => {
     const config = current ? structuredClone(current) : blank[kind]();
     let used = !!current;
     const root = h('div', { class: 'editor' });
-    const draw = () => root.replaceChildren(check(names[kind] + 'を使う (検証環境だけ)', used, v => { used = v; draw(); }),
-      ...(used ? body(kind, config, draw) : []));
+    const draw = () => {
+      root.hidden = !used;
+      root.replaceChildren(...(used ? [h('h2', {}, names[kind]), ...body(kind, config, draw)] : []));
+    };
+    const toggle = check(names[kind] + 'を使う (検証環境だけ)', used, v => { used = v; draw(); });
     draw();
-    return { node: root, value: () => used ? config : null };
+    return { toggle, node: root, value: () => used ? config : null };
   }
+
+  // 画面、イメージ、Kafka の設定。入力欄にない項目 (画面キャプチャ、調べる時間など) は残す
+  function basic(config) {
+    const web = config.web || {}, login = web.login || {}, image = config.image || {}, kafka = config.kafka || {};
+    const boxes = {};
+    const text = (key, label, value, attrs = {}) => h('label', {}, label,
+      boxes[key] = h('input', { value: value ?? '', ...attrs }));
+    const area = (key, label, value) => h('label', {}, label, boxes[key] = h('textarea', { rows: 3 }, value));
+    const node = h('div', { class: 'grid' },
+      text('baseUrl', '画面の URL (パスなし)', web.baseUrl),
+      text('pageUrl', 'ログインの画面の URL', login.pageUrl),
+      text('usernameEnv', '利用者名の環境変数', login.usernameEnv, { placeholder: 'YATA_SECRET_…' }),
+      text('passwordEnv', 'パスワードの環境変数', login.passwordEnv, { placeholder: 'YATA_SECRET_…' }),
+      text('loggedInText', 'ログイン後にだけ出る文字', login.loggedInText),
+      area('screens', '登録する画面 (1行に1つ)', (web.screens || []).join('\n')),
+      area('excludes', '調べないパス (1行に「正規表現 理由」)',
+        (web.excludes || []).map(e => `${e.pattern} ${e.reason}`).join('\n')),
+      text('image', 'イメージ', image.ref),
+      text('publicKey', '署名の公開鍵のファイル名', image.publicKey),
+      text('kafka', 'Kafka の試験の設定ファイル名', kafka.configFile));
+    const value = () => {
+      const v = Object.fromEntries(Object.entries(boxes).map(([k, b]) => [k, b.value.trim()]));
+      const lines = s => s.split('\n').map(l => l.trim()).filter(Boolean);
+      const out = { web: null, image: null, kafka: null };
+      if (v.baseUrl) {
+        out.web = { startPath: '/', maxMinutes: 5, ...web, baseUrl: v.baseUrl, screens: lines(v.screens),
+          excludes: lines(v.excludes).map(l => ({ pattern: l.split(/\s+/)[0], reason: l.split(/\s+/).slice(1).join(' ') })) };
+        if (v.pageUrl) out.web.login = { checkPath: '/', ...login, pageUrl: v.pageUrl, usernameEnv: v.usernameEnv,
+          passwordEnv: v.passwordEnv, loggedInText: v.loggedInText };
+        else delete out.web.login;
+      }
+      if (v.image) {
+        out.image = { ...image, ref: v.image };
+        if (v.publicKey) out.image.publicKey = v.publicKey;
+        else delete out.image.publicKey;
+      }
+      if (v.kafka) out.kafka = { ...kafka, configFile: v.kafka };
+      return out;
+    };
+    return { node, value };
+  }
+
+  // 3つの「使う」を横に並べ、その下に選んだ試験の入力欄を出す
+  const layout = parts => [h('div', { class: 'toggles' }, parts.map(([, p]) => p.toggle)), ...parts.map(([, p]) => p.node)];
 
   // BOLA は、API の試験の設定の一部
   function bola(plan) {
@@ -94,7 +141,7 @@ const Editor = (() => {
     return { node, value: () => value.path ? value : null };
   }
 
-  return { section, bola, kinds: ['postgres', 'iceberg', 'mcp'] };
+  return { section, layout, basic, bola, kinds: ['postgres', 'iceberg', 'mcp'] };
 })();
 
 pages.settings = async function (name) {
@@ -102,12 +149,16 @@ pages.settings = async function (name) {
   const me = await api('/me');
   const back = h('a', { class: 'button', href: '#target/' + t.name }, '対象へ戻る');
   if (!me.admin || !t.config) return [title('権限がありません', back)];
-  const out = [title('試験の設定: ' + t.name, back)];
+  const out = [title('設定の編集: ' + t.name, back)];
+  const basic = Editor.basic(t.config);
+  out.push(card('画面、イメージ、Kafka', basic.node, h('div', { class: 'actions' }, button('画面、イメージ、Kafka を保存', async () => {
+    await api(`/admin/targets/${t.name}/config`, 'PUT', basic.value());
+    location.hash = '#target/' + t.name;
+  }, 'primary'))));
   if (t.environment === '検証') {
     const parts = Editor.kinds.map(kind => [kind, Editor.section(kind, t.config[kind])]);
-    out.push(...parts.map(([kind, part]) => card(null, part.node)),
-      card(null, h('p', { class: 'muted' }, '権限の表を確定してある対象は、表の読み書きはその版を使います。列と行の制限は、ここの指定を使います。'),
-        h('div', { class: 'actions' }, button('設定を保存', async () => {
+    out.push(card('データ基盤と MCP の試験', ...Editor.layout(parts),h('p', { class: 'muted' }, '権限の表を確定してある対象は、表の読み書きはその版を使います。列と行の制限は、ここの指定を使います。'),
+        h('div', { class: 'actions' }, button('試験の設定を保存', async () => {
           await api(`/admin/targets/${t.name}/config`, 'PUT',
             Object.fromEntries(parts.map(([kind, part]) => [kind, part.value()])));
           location.hash = '#target/' + t.name;
@@ -130,4 +181,28 @@ pages.settings = async function (name) {
     }
   }
   return out;
+};
+
+// 外部の検査の結果の取り込み (OpenSCAP、RHACS)
+const Imports = async name => {
+  const saved = await api(`/admin/targets/${name}/imports`);
+  const file = accept => h('input', { type: 'file', accept, 'aria-label': '結果のファイル' });
+  const date = label => h('input', { type: 'date', 'aria-label': label });
+  const block = (kind, heading, help, picker, fields, body) => h('div', {}, h('h3', {}, heading), h('p', { class: 'muted' }, help),
+    saved[kind] && h('p', {}, `取り込み済み: 検査した時刻 ${time(saved[kind].startedAt)}、指摘 ${saved[kind].findings} 件`),
+    h('div', { class: 'grid' }, h('label', {}, '結果のファイル', picker), fields),
+    h('div', { class: 'actions' }, button('取り込む', async () => {
+      if (!picker.files.length) throw new Error('取り込むファイルを指定してください');
+      await api(`/admin/targets/${name}/imports/${kind}`, 'PUT', { content: await picker.files[0].text(), ...body() });
+    }, 'primary'), saved[kind] && button('取り消す', async () => {
+      if (!confirm(translated('取り込んだ結果と、その指摘を消します。過去のレポートは残ります。よろしいですか？'))) return;
+      await api(`/admin/targets/${name}/imports/${kind}`, 'DELETE');
+    }, 'danger')));
+  const scap = file('.xml'), rox = file('.json'), digest = h('input', { placeholder: 'sha256:…' });
+  const scanned = date('検査した日'), feed = date('脆弱性情報の日付');
+  return card('外部の検査の結果', h('p', {}, '取り込んだ結果は、次の診断から判定とレポートに入ります。'),
+    block('openscap', 'OpenSCAP', 'oscap や Compliance Operator の結果 (XCCDF の results か ARF)', scap, [], () => ({})),
+    block('rhacs', 'Red Hat Advanced Cluster Security', 'roxctl image scan --output json の出力', rox,
+      [h('label', {}, 'イメージの sha256', digest), h('label', {}, '検査した日', scanned), h('label', {}, '脆弱性情報の日付', feed)],
+      () => ({ digest: digest.value, scannedOn: scanned.value, feedDate: feed.value })));
 };

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 試験用の架空の結果 -->
+<Benchmark xmlns="http://checklists.nist.gov/xccdf/1.2" id="sample">
+  <Rule id="xccdf_org.ssgproject.content_rule_sshd_disable_root_login" severity="high"><title>Disable SSH root login</title></Rule>
+  <Rule id="xccdf_org.ssgproject.content_rule_accounts_password_minlen" severity="medium"><title>Set minimum password length</title></Rule>
+  <Rule id="xccdf_org.ssgproject.content_rule_package_aide_installed" severity="medium"><title>Install AIDE</title></Rule>
+  <TestResult id="sample_result" end-time="2026-12-31T09:40:09+09:00">
+    <profile idref="sample_profile"/>
+    <target>sample.example</target>
+    <rule-result idref="xccdf_org.ssgproject.content_rule_sshd_disable_root_login" severity="high"><result>fail</result></rule-result>
+    <rule-result idref="xccdf_org.ssgproject.content_rule_accounts_password_minlen" severity="medium"><result>fail</result></rule-result>
+    <rule-result idref="xccdf_org.ssgproject.content_rule_package_aide_installed" severity="medium"><result>pass</result></rule-result>
+  </TestResult>
+</Benchmark>

@@ -18,7 +18,9 @@ public enum Kind {
             "KAFKA-AUTHZ-READ", "KAFKA-AUTHZ-WRITE", "KAFKA-AUTHZ-WIDE", "KAFKA-TLS", "KAFKA-SCHEMA",
             "KAFKA-PII-REACH", "KAFKA-AUTHZ-GROUP", "KAFKA-AUTHZ-CREATE", "KAFKA-AUTHZ-ALTER",
             "KAFKA-AUTHZ-DEFAULT", "KAFKA-AUTHZ-CLUSTER", "KAFKA-CFG-TLS-VERSION", "KAFKA-CFG-HOSTNAME",
-            "KAFKA-CFG-AUTO-CREATE", "KAFKA-QUOTA"));
+            "KAFKA-CFG-AUTO-CREATE", "KAFKA-QUOTA")),
+    /** OpenSCAP の結果を取り込んだ対象だけ。 */
+    OS(List.of("OS-BASELINE"));
 
     private final List<String> requiredChecks;
 
