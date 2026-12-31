@@ -284,10 +284,14 @@ function liveScreens(job, lines) {
   const current = [...touched].reverse().find(p => listed.has(p));
   const done = new Set(touched);
   const state = path => path === current ? 'now' : done.has(path) ? 'seen' : 'waiting';
-  const { byPath, roots, children } = screenTree(screens);
+  // 記録の参照元 (どの画面から来たか) も線にする。初めての診断でも、つながりが出る
+  const came = lines.map(l => / GET (\/\S*) → \d+ ← (\/\S*)/.exec(l)).filter(Boolean).map(m => [normalize(m[2]), normalize(m[1])]);
+  const linked = screens.map(s => ({ ...s,
+    next: [...new Set([...s.next, ...came.filter(([from, to]) => from === s.path && to !== from).map(([, to]) => to)])] }));
+  const { byPath, roots, children } = screenTree(linked);
   const label = { now: '調べています', seen: '確認済み', waiting: 'これから' };
   return h('div', {}, h('h3', {}, `画面 (${screens.filter(s => done.has(s.path)).length} / ${screens.length})`),
-    h('p', { class: 'muted' }, known.length ? '前回の診断の画面をもとにしています。' : '初めての診断のため、見つかった画面から順に並べます。'),
+    h('p', { class: 'muted' }, known.length ? '前回の診断の画面をもとにしています。' : '初めての診断のため、見つかった順に足し、たどった元の画面と線で結びます。'),
     h('div', { class: 'legend' }, ['now', 'seen', 'waiting'].map(k => h('span', { class: 'key ' + k }, label[k]))),
     screenMap(byPath, roots, children, state),
     h('ul', { class: 'livelist' }, screens.map(s => {

@@ -99,6 +99,47 @@ public class DummyApi {
         db.audit(caller.name(), "初期化", null, null);
     }
 
+    /**
+     * 手元の起動で、練習用のダミーの URL を登録した場合の、所有確認の値。ダミーは自分の名前の値だけを返すので、
+     * 新しい名前で登録した対象にも同じ値を使う。ダミー以外の URL では空。
+     */
+    Optional<String> ownerToken(JsonNode config) throws IOException {
+        if (!local() || home.isEmpty()) {
+            return Optional.empty();
+        }
+        var root = java.nio.file.Path.of(home.get()).toAbsolutePath();
+        Map<Integer, String> dummies = new LinkedHashMap<>(Map.of(18506, "dummy-mcp-bad", 18507, "dummy-mcp-fixed",
+                18510, "dummy-iceberg-bad", 18511, "dummy-iceberg-fixed"));
+        var patterns = root.resolve("dummy/patterns.json");
+        if (Files.exists(patterns)) {
+            for (JsonNode p : Db.JSON.readTree(Files.readString(patterns))) {
+                dummies.put(p.path("port").asInt(), p.path("name").asText());
+            }
+        }
+        for (String kind : List.of("web", "mcp", "iceberg")) {
+            var url = java.net.URI.create(config.path(kind).path("baseUrl").asText(""));
+            if (("localhost".equals(url.getHost()) || "127.0.0.1".equals(url.getHost()))
+                    && dummies.containsKey(url.getPort())) {
+                var data = root.resolve("deploy/local/work/dummy");
+                Files.createDirectories(data);
+                var file = data.resolve(dummies.get(url.getPort()) + ".token");
+                String token = Files.exists(file) ? Files.readString(file).strip() : "";
+                if (!token.matches("yata-owner-[0-9a-f]{48}")) {
+                    token = newToken();
+                    Files.writeString(file, token);
+                }
+                return Optional.of(token);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static String newToken() {
+        byte[] random = new byte[24];
+        new SecureRandom().nextBytes(random);
+        return "yata-owner-" + HexFormat.of().formatHex(random);
+    }
+
     private boolean local() {
         return "local".equals(mode);
     }
@@ -120,9 +161,7 @@ public class DummyApi {
         secrets.save(SITE, names);
         String token = Files.exists(file) ? Files.readString(file).strip() : "";
         if (!token.matches("yata-owner-[0-9a-f]{48}")) {
-            byte[] random = new byte[24];
-            new SecureRandom().nextBytes(random);
-            token = "yata-owner-" + HexFormat.of().formatHex(random);
+            token = newToken();
         }
         db.update("INSERT INTO target (name, site, environment, status, config, ownership_token, requested_by, "
                 + "approved_by) VALUES (?, ?, '検証', 'ACTIVE', ?::jsonb, ?, ?, ?) ON CONFLICT DO NOTHING",

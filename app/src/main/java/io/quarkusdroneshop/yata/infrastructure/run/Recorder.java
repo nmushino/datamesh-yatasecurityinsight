@@ -97,7 +97,7 @@ public class Recorder {
     }
 
     public synchronized void cancel() throws IOException {
-        Containers.run(List.of(runner, "rm", "-f", "--ignore", NAME), Map.of());
+        Containers.run(List.of(runner, "rm", "-f", "-t", "0", "--ignore", NAME), Map.of());
     }
 
     private static URI web(String value) {

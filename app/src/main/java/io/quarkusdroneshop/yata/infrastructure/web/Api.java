@@ -40,6 +40,9 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 @Consumes(MediaType.APPLICATION_JSON)
 public class Api {
 
+    @jakarta.inject.Inject
+    DummyApi dummy;
+
     public record Registration(String name, String site, String environment, Map<String, Object> config) {}
 
     public record Assignment(String target, String engine, String fingerprint, String assignee) {}
@@ -106,7 +109,7 @@ public class Api {
 
     @POST
     @Path("/targets")
-    public Map<String, Object> register(Registration r) {
+    public Map<String, Object> register(Registration r) throws java.io.IOException {
         Access a = caller.access();
         String name = Targets.name(r.name());
         if (r.site() == null || r.site().isBlank() || r.site().length() > 100) {
@@ -128,7 +131,9 @@ public class Api {
         }
         byte[] random = new byte[24];
         new SecureRandom().nextBytes(random);
-        String token = "yata-owner-" + HexFormat.of().formatHex(random);
+        // 練習用のダミーを管理者が登録した場合は、ダミーが返す値を使う (手元の起動だけ)
+        String token = (a.admin() ? dummy.ownerToken(config) : java.util.Optional.<String>empty())
+                .orElse("yata-owner-" + HexFormat.of().formatHex(random));
         // 管理者の登録はそのまま有効。それ以外は承認を待つ
         int added = db.update("INSERT INTO target (name, site, environment, status, config, ownership_token, "
                 + "requested_by, approved_by) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?) ON CONFLICT DO NOTHING",

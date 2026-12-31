@@ -54,7 +54,7 @@ public class JobRunner {
     private volatile boolean running;
 
     private static final java.util.regex.Pattern REQUEST = java.util.regex.Pattern
-            .compile("(?m)^\\S+ (GET|POST|PUT|DELETE|PATCH) (/\\S*) → (\\d{3})$");
+            .compile("(?m)^\\S+ (GET|POST|PUT|DELETE|PATCH) (/\\S*) → (\\d{3})(?: ← \\S+)?$");
 
     @jakarta.inject.Inject
     FixNotices fixes;
