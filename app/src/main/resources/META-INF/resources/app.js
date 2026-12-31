@@ -737,14 +737,15 @@ const pages = {
   async schedules() {
     const [rows, targets] = await Promise.all([api('/schedules'), api('/targets')]);
     return [title('定期実行'), card(null, table(['対象', '内容', '頻度', '時刻', '登録', ''], rows.map(s => [s.target,
-      s.scope === 'parts' ? '部品の検査だけ' : 'すべて',
+      { parts: '部品の検査だけ', crawl: '巡回だけ' }[s.scope] || 'すべて',
       s.weekday ? '毎週 ' + WEEK[s.weekday] + '曜' : '毎日', s.time, s.created_by,
       button('削除', () => api('/schedules/' + s.id, 'DELETE'), 'danger')])),
       h('p', { class: 'muted' }, '予定の時刻から1時間以内に始められなければ、見送って通知します。'),
-      h('p', { class: 'muted' }, '部品の検査だけの回は、画面などの結果を前の回から使います。元の結果が7日以上前になると「判定できない」になります。')),
+      h('p', { class: 'muted' }, '部品の検査だけの回は、画面などの結果を前の回から使います。元の結果が7日以上前になると「判定できない」になります。'),
+      h('p', { class: 'muted' }, '巡回だけの回は、画面の増減を通知します。合否も指摘も変えません。')),
       (me.admin || me.operator) && card('予定の追加', form([
         choose('対象', 'target', targets.filter(t => t.status === 'ACTIVE').map(t => [t.name, t.name])),
-        choose('内容', 'scope', [['all', 'すべて'], ['parts', '部品の検査だけ']]),
+        choose('内容', 'scope', [['all', 'すべて'], ['parts', '部品の検査だけ'], ['crawl', '巡回だけ']]),
         choose('頻度', 'weekday', [['', '毎日'], ...WEEK.slice(1).map((w, i) => [i + 1, '毎週 ' + w + '曜'])]),
         field('時刻', 'time', { type: 'time', required: true, value: '02:00' })], '追加する',
         v => api('/schedules', 'POST', { target: v.target, scope: v.scope, weekday: v.weekday ? Number(v.weekday) : null, time: v.time })))];
@@ -830,10 +831,11 @@ const pages = {
         h('div', { class: 'actions' }, button('通知を試す', () => api('/admin/notify-test', 'POST'))))];
     } else {
       const s = await api('/admin/status');
+      const retentionCard = await RetentionCard();
       body = [card('緊急停止', h('p', {}, s.stopped ? '停止しています。新しい診断は始まりません。' : '停止していません。'),
           h('div', { class: 'actions' }, s.stopped
             ? button('停止を解除する', () => api('/admin/stop', 'POST', { stopped: false }).then(reload), 'primary')
-            : button('緊急停止する', () => api('/admin/stop', 'POST', { stopped: true }).then(reload), 'danger'))),
+            : button('緊急停止する', () => api('/admin/stop', 'POST', { stopped: true }).then(reload), 'danger'))), retentionCard,
         card('エンジンと情報の日付', table(['エンジン', '版', '情報の日付', '最後の実行'],
           s.engines.map(e => [e.engine, e.version, time(e.feed_date), time(e.last_used)]), 'まだ実行していません')),
         card('動かし方', table(['項目', '値'], [['モード', s.mode], ['ZAP のイメージ', s.zapImage]]))];
@@ -908,3 +910,18 @@ async function render() {
 
 addEventListener('hashchange', () => { say(''); render(); });
 render();
+
+// 保持期間を過ぎた記録の削除。初期値はオフで、件数を見てから手で実行する
+const RetentionCard = async () => {
+  const r = await api('/admin/retention');
+  const total = r.items.reduce((n, i) => n + i.count, 0);
+  return card('保持期間を過ぎた記録の削除',
+    h('p', { class: 'muted' }, '自動では消しません。対象ごとの最新の1回分と、操作の記録は残します。消した記録は元に戻せません。'),
+    table(['記録', '保持期間', '今消える件数'], r.items.map(i => [i.label, i.period, i.count])),
+    h('div', { class: 'actions' },
+      r.enabled && total > 0 && button('削除を実行する', async () => {
+        if (confirm(translated('表示した件数の記録を削除します。元に戻せません。'))) await api('/admin/retention', 'POST');
+      }, 'danger'),
+      button(r.enabled ? '削除を使わない' : '削除を使えるようにする',
+        () => api('/admin/retention', 'PUT', { enabled: !r.enabled }))));
+};

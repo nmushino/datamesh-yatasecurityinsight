@@ -2,6 +2,7 @@ package io.quarkusdroneshop.yata.infrastructure.run;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.quarkusdroneshop.yata.domain.coverage.Crawl;
 import io.quarkusdroneshop.yata.domain.schedule.Cycle;
 import io.quarkusdroneshop.yata.domain.verdict.Carry;
 import io.quarkusdroneshop.yata.domain.verdict.Kind;
@@ -88,7 +89,7 @@ public class JobRunner {
                             + "RETURNING id, target, requested_by, scope");
                     if (job != null) {
                         execute((Long) job.get("id"), (String) job.get("target"), (String) job.get("requested_by"),
-                                "parts".equals(job.get("scope")));
+                                (String) job.get("scope"));
                         continue;
                     }
                 }
@@ -106,8 +107,9 @@ public class JobRunner {
         }
     }
 
-    private void execute(long id, String target, String by, boolean partsOnly) {
+    private void execute(long id, String target, String by, String scope) {
         running = true;
+        boolean partsOnly = "parts".equals(scope);
         try {
             Map<String, Object> row = db.first("SELECT config, ownership_token, approved_by, environment FROM target "
                     + "WHERE name = ? AND status = 'ACTIVE'", target);
@@ -116,6 +118,10 @@ public class JobRunner {
                 return;
             }
             JsonNode config = Db.tree(row.get("config"));
+            if ("crawl".equals(scope)) {
+                crawl(id, target, config, row);
+                return;
+            }
             // 呼ぶ API を保存してある検証環境の対象は、API の試験も一緒に行う
             if ("検証".equals(row.get("environment")) && config.has("web")) {
                 Map<String, Object> saved = db.first("SELECT value FROM setting WHERE key = ?", "apitest:" + target);
@@ -242,6 +248,62 @@ public class JobRunner {
         } finally {
             running = false;
             Thread.interrupted();
+        }
+    }
+
+    /** 画面をたどり、前に見えた画面と比べる。診断の結果は残さない。 */
+    private void crawl(long id, String target, JsonNode config, Map<String, Object> row) throws IOException {
+        if (!config.has("web")) {
+            finish(id, "FAILED", "画面のある対象ではありません", null);
+            return;
+        }
+        EngineResult result = engines.crawl(target, config, (String) row.get("ownership_token"),
+                (String) row.get("approved_by"), stage -> progress(id, stage.startsWith("! ") ? "> " + stage.substring(2)
+                        : stage));
+        if (db.stopped()) {
+            finish(id, "STOPPED", "緊急停止しました", null);
+            return;
+        }
+        if (result.coverage() == null || result.coverage().total() == 0) {
+            finish(id, "FAILED", "画面をたどれませんでした", null);
+            notify(target, target + ": 実行に失敗しました", null);
+            return;
+        }
+        // 前の巡回と比べる。初めてなら、直近の診断と比べる
+        List<String> before = null;
+        Integer beforePercent = null;
+        Map<String, Object> saved = db.first("SELECT value FROM setting WHERE key = ?", "crawl:" + target);
+        if (saved != null) {
+            JsonNode last = Db.JSON.readTree((String) saved.get("value"));
+            before = new ArrayList<>();
+            for (JsonNode s : last.path("screens")) {
+                before.add(s.asText());
+            }
+            beforePercent = last.path("percent").asInt();
+        } else {
+            Map<String, Object> run = db.first("SELECT results FROM run WHERE target = ? AND mode = ? "
+                    + "ORDER BY id DESC LIMIT 1", target, mode);
+            if (run != null) {
+                for (JsonNode r : Db.tree(run.get("results"))) {
+                    if ("zap".equals(r.path("engine").asText())) {
+                        before = new ArrayList<>();
+                        for (JsonNode s : r.path("scope")) {
+                            before.add(s.asText());
+                        }
+                        beforePercent = coverage(target);
+                    }
+                }
+            }
+        }
+        Crawl crawl = Crawl.compare(before, beforePercent, result.scope(), result.coverage().examined(),
+                result.coverage().total());
+        ObjectNode next = Db.JSON.createObjectNode().put("percent", crawl.percent());
+        result.scope().forEach(next.putArray("screens")::add);
+        db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                "crawl:" + target, next.toString());
+        finish(id, "DONE", crawl.summary(), null);
+        if (crawl.notable()) {
+            notify(target, target + ": " + crawl.summary(), null);
         }
     }
 

@@ -157,10 +157,12 @@ pages.settings = async function (name) {
   const back = h('a', { class: 'button', href: '#target/' + t.name }, '対象へ戻る');
   if (!me.admin || !t.config) return [title('権限がありません', back)];
   const out = [title('設定の編集: ' + t.name, back)];
+  out.push(await ConfigApproval(t.name));
   const basic = Editor.basic(t.config);
   out.push(card('画面、イメージ、Kafka', basic.node, h('div', { class: 'actions' }, button('画面、イメージ、Kafka を保存', async () => {
-    await api(`/admin/targets/${t.name}/config`, 'PUT', basic.value());
-    location.hash = '#target/' + t.name;
+    const saved = await api(`/admin/targets/${t.name}/config`, 'PUT', basic.value());
+    if (saved && saved.pending) say(translated('変更を申請しました。承認するまで使いません'));
+    else location.hash = '#target/' + t.name;
   }, 'primary'))));
   if (t.environment === '検証') {
     const parts = Editor.kinds.map(kind => [kind, Editor.section(kind, t.config[kind])]);
@@ -244,4 +246,22 @@ const KafkaExpectation = async name => {
         list.textContent = translated('クラスタのトピック: ') + topics.join('、');
       }, false) }, 'クラスタのトピックを読み込む'),
       saved.defined.length > 0 && button('定義を取り消す', async () => { await api(`/targets/${name}/kafka-expectation`, 'DELETE'); }, 'danger')));
+};
+
+// 設定の変更の承認。必須にした対象は、保存が申請になる
+const ConfigApproval = async name => {
+  const c = await api(`/admin/targets/${name}/changes`);
+  const pending = c.pending;
+  return card('設定の変更の承認',
+    h('p', { class: 'muted' }, c.required ? 'この対象は、下の設定の保存が申請になります。承認するまで使いません。'
+      : '下の設定は、保存するとすぐに使います。'),
+    pending && h('p', { class: 'warn' }, `申請中: ${pending.by} ${time(pending.at)}`),
+    pending && table(['項目', '今', '申請'], Object.entries(pending.items).map(([k, v]) => [k, v.before, v.after]), '違いはありません'),
+    c.history.length > 0 && table(['版', '日時', '申請', '承認', '項目'],
+      c.history.slice().reverse().map(v => [v.version, time(v.at), v.requestedBy, v.approvedBy, v.changed])),
+    h('div', { class: 'actions' },
+      pending && button('承認して使う', () => api(`/admin/targets/${name}/changes`, 'POST'), 'primary'),
+      pending && button('申請を取り下げる', () => api(`/admin/targets/${name}/changes`, 'DELETE'), 'danger'),
+      button(c.required ? '承認を不要にする' : '承認してから使うようにする',
+        () => api(`/admin/targets/${name}/approval`, 'PUT', { required: !c.required }))));
 };

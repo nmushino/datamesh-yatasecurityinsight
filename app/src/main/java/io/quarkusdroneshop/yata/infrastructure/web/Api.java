@@ -655,19 +655,23 @@ public class Api {
             DayOfWeek.of(s.weekday());
         }
         String scope = s.scope() == null ? "all" : s.scope();
-        if (!List.of("all", "parts").contains(scope)) {
+        if (!List.of("all", "parts", "crawl").contains(scope)) {
             throw new BadRequestException("内容が不正です");
         }
         if (scope.equals("parts") && db.first("SELECT 1 FROM target WHERE name = ? AND config -> 'image' IS NOT NULL",
                 s.target()) == null) {
             throw new BadRequestException("部品の検査は、イメージのある対象だけです");
         }
+        if (scope.equals("crawl") && db.first("SELECT 1 FROM target WHERE name = ? AND config -> 'web' IS NOT NULL",
+                s.target()) == null) {
+            throw new BadRequestException("巡回は、画面のある対象だけです");
+        }
         // 予定の時刻を過ぎた日に登録しても、その回は実行も見送りの通知もしない
         LocalDate last = time.isBefore(LocalTime.now()) ? LocalDate.now() : LocalDate.now().minusDays(1);
         db.update("INSERT INTO schedule (target, weekday, time, last_date, created_by, scope) "
                 + "VALUES (?, ?, ?, ?, ?, ?)",
                 s.target(), s.weekday(), time.toString(), Date.valueOf(last), caller.name(), scope);
-        db.audit(caller.name(), "定期実行の登録", s.target(), time + (scope.equals("parts") ? " 部品の検査" : ""));
+        db.audit(caller.name(), "定期実行の登録", s.target(), time + Map.of("all", "", "parts", " 部品の検査", "crawl", " 巡回").get(scope));
     }
 
     @DELETE

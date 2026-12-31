@@ -120,6 +120,8 @@ public class AdminApi {
         db.update("DELETE FROM setting WHERE key IN (?, ?, ?, ?)", "import:openscap:" + name, "import:rhacs:" + name,
                 "import:sarif:" + name, "import:sarifref:" + name);
         db.update("DELETE FROM setting WHERE key = ?", "kafkaexpect:" + name);
+        db.update("DELETE FROM setting WHERE key IN (?, ?, ?, ?)", "approvalrequired:" + name,
+                "configpending:" + name, "confighistory:" + name, "crawl:" + name);
         db.update("DELETE FROM setting WHERE key = ?", "permdraft:" + name);
         db.update("DELETE FROM target WHERE name = ?", name);
         db.audit(caller.name(), "対象の削除", name, null);
@@ -155,7 +157,8 @@ public class AdminApi {
             values.add(name);
         }
         db.query(sql.append(" SELECT 1 AS x").toString(), values.toArray());
-        for (String prefix : new String[] {"apitest:", "permissions:", "mcppin:", "permdraft:", "import:openscap:", "import:rhacs:", "import:sarif:", "import:sarifref:", "kafkaexpect:"}) {
+        for (String prefix : new String[] {"apitest:", "permissions:", "mcppin:", "permdraft:", "import:openscap:", "import:rhacs:", "import:sarif:", "import:sarifref:", "kafkaexpect:", "approvalrequired:",
+                "configpending:", "confighistory:", "crawl:"}) {
             db.update("UPDATE setting SET key = ? WHERE key = ?", prefix + to, prefix + name);
         }
         db.audit(caller.name(), "対象の名前の変更", to, "変更前: " + name);
@@ -166,8 +169,110 @@ public class AdminApi {
      */
     @PUT
     @Path("/targets/{name}/config")
-    public void configure(@PathParam("name") String name, Map<String, Object> body) {
+    public Map<String, Object> configure(@PathParam("name") String name, Map<String, Object> body) {
         caller.admin();
+        return Map.of("pending", apply(name, body, setting("approvalrequired:" + name) != null));
+    }
+
+    public record Approval(boolean required) {}
+
+    /** この対象の設定の変更を、承認してから使うかを決める。やめると、申請中の変更は捨てる。 */
+    @PUT
+    @Path("/targets/{name}/approval")
+    public void approval(@PathParam("name") String name, Approval body) {
+        caller.admin();
+        caller.target(name);
+        if (body.required()) {
+            save("approvalrequired:" + name, "true");
+        } else {
+            db.update("DELETE FROM setting WHERE key IN (?, ?)", "approvalrequired:" + name, "configpending:" + name);
+        }
+        db.audit(caller.name(), body.required() ? "設定の承認を必須にする" : "設定の承認をやめる", name, null);
+    }
+
+    @GET
+    @Path("/targets/{name}/changes")
+    public Map<String, Object> changes(@PathParam("name") String name) {
+        caller.admin();
+        Map<String, Object> target = caller.target(name);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("required", setting("approvalrequired:" + name) != null);
+        var pending = json(setting("configpending:" + name));
+        if (pending != null) {
+            var config = Db.tree(target.get("config"));
+            Map<String, Object> items = new LinkedHashMap<>();
+            pending.path("body").fields().forEachRemaining(e -> {
+                if (!java.util.Objects.equals(config.get(e.getKey()), e.getValue().isNull() ? null : e.getValue())) {
+                    items.put(e.getKey(), Map.of("before", text(config.get(e.getKey())), "after", text(e.getValue())));
+                }
+            });
+            out.put("pending", Map.of("by", pending.path("by").asText(), "at", pending.path("at").asText(),
+                    "items", items));
+        }
+        var history = json(setting("confighistory:" + name));
+        out.put("history", history == null ? List.of() : Db.JSON.convertValue(history, List.class));
+        return out;
+    }
+
+    /** 申請中の変更を使う。自分の申請も承認できるが、記録に残す。 */
+    @POST
+    @Path("/targets/{name}/changes")
+    public void approve(@PathParam("name") String name) {
+        caller.admin();
+        var pending = json(setting("configpending:" + name));
+        if (pending == null) {
+            throw new NotFoundException();
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        pending.path("body").fields().forEachRemaining(e -> body.put(e.getKey(),
+                e.getValue().isNull() ? null : Db.JSON.convertValue(e.getValue(), Object.class)));
+        apply(name, body, false);
+        String requestedBy = pending.path("by").asText();
+        var history = json(setting("confighistory:" + name));
+        var versions = history == null ? Db.JSON.createArrayNode() : (com.fasterxml.jackson.databind.node.ArrayNode) history;
+        versions.addObject().put("version", versions.size())
+                .put("at", java.time.OffsetDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString())
+                .put("requestedBy", requestedBy).put("approvedBy", caller.name())
+                .put("changed", String.join(", ", body.keySet()));
+        save("confighistory:" + name, versions.toString());
+        db.update("DELETE FROM setting WHERE key = ?", "configpending:" + name);
+        db.audit(caller.name(), "設定の変更の承認", name,
+                caller.name().equals(requestedBy) ? "自己承認" : "申請 " + requestedBy);
+    }
+
+    @DELETE
+    @Path("/targets/{name}/changes")
+    public void reject(@PathParam("name") String name) {
+        caller.admin();
+        caller.target(name);
+        db.update("DELETE FROM setting WHERE key = ?", "configpending:" + name);
+        db.audit(caller.name(), "設定の変更の取り下げ", name, null);
+    }
+
+    private String setting(String key) {
+        Map<String, Object> row = db.first("SELECT value FROM setting WHERE key = ?", key);
+        return row == null ? null : (String) row.get("value");
+    }
+
+    private void save(String key, String value) {
+        db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                key, value);
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode json(String value) {
+        try {
+            return value == null ? null : Db.JSON.readTree(value);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String text(com.fasterxml.jackson.databind.JsonNode node) {
+        return node == null || node.isNull() ? "なし" : node.toString();
+    }
+
+    /** 設定を確かめて反映する。hold なら反映せず、申請として残す。申請として残したら true。 */
+    private boolean apply(String name, Map<String, Object> body, boolean hold) {
         Map<String, Object> target = caller.target(name);
         if (!"検証".equals(target.get("environment"))
                 && body.keySet().stream().anyMatch(List.of("postgres", "iceberg", "mcp")::contains)) {
@@ -193,15 +298,65 @@ public class AdminApi {
             }
         }
         if (changed.isEmpty()) {
-            return;
+            return false;
         }
         try {
             Targets.validate(config);
         } catch (IllegalArgumentException e) {
             throw new BadRequestException(e.getMessage());
         }
+        if (hold) {
+            // 先の申請に重ねる。同じ項目は、後の内容にする
+            var pending = json(setting("configpending:" + name));
+            var merged = pending == null ? Db.JSON.createObjectNode() : (ObjectNode) pending.path("body");
+            body.forEach((key, value) -> merged.set(key, value == null
+                    ? com.fasterxml.jackson.databind.node.NullNode.getInstance() : Db.JSON.valueToTree(value)));
+            var next = Db.JSON.createObjectNode().put("by", caller.name()).put("at", java.time.OffsetDateTime.now()
+                    .truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString());
+            next.set("body", merged);
+            save("configpending:" + name, next.toString());
+            db.audit(caller.name(), "設定の変更の申請", name, String.join(", ", changed));
+            return true;
+        }
         db.update("UPDATE target SET config = ?::jsonb WHERE name = ?", config.toString(), name);
         db.audit(caller.name(), "対象の設定の変更", name, String.join(", ", changed));
+        return false;
+    }
+
+    @jakarta.inject.Inject
+    io.quarkusdroneshop.yata.infrastructure.data.Retention retention;
+
+    public record RetentionSetting(boolean enabled) {}
+
+    /** 保持期間を過ぎて、いま消える件数。 */
+    @GET
+    @Path("/retention")
+    public Map<String, Object> retention() {
+        caller.admin();
+        return Map.of("enabled", setting("retention") != null, "items", retention.preview());
+    }
+
+    @PUT
+    @Path("/retention")
+    public void retention(RetentionSetting body) {
+        caller.admin();
+        if (body.enabled()) {
+            save("retention", "true");
+        } else {
+            db.update("DELETE FROM setting WHERE key = 'retention'");
+        }
+        db.audit(caller.name(), body.enabled() ? "保持期間の削除を使う" : "保持期間の削除を使わない", null, null);
+    }
+
+    /** 自動では呼ばない。管理者が押した時だけ消す。 */
+    @POST
+    @Path("/retention")
+    public void purge() {
+        caller.admin();
+        if (setting("retention") == null) {
+            throw new BadRequestException("保持期間の削除は、オフになっています");
+        }
+        db.audit(caller.name(), "保持期間を過ぎた記録の削除", null, retention.run());
     }
 
     /** 外部の検査の結果。次の診断から判定に入る。content はファイルの中身。 */

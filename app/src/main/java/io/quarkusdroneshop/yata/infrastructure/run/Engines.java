@@ -148,6 +148,15 @@ public class Engines {
         return results;
     }
 
+    /** 画面をたどるだけ。結果は合否にも指摘にも使わない。 */
+    public EngineResult crawl(String target, JsonNode config, String token, String approvedBy, Consumer<String> stage)
+            throws IOException {
+        return new Zap(runner, zapImage, network.orElse(null), mode, System::getenv)
+                .addons(new io.quarkusdroneshop.yata.infrastructure.engine.ZapAddons(addonsDir.orElse(""),
+                        versionsUrl.orElse(""), releaseUrl.orElse("")))
+                .scan(target, web(config.get("web"), token, approvedBy), stage, null);
+    }
+
     /** 管理者がサーバーに置いたファイルだけを読む。 */
     private Path file(String name) {
         return Path.of(filesDir).resolve(Targets.fileName(name)).toAbsolutePath();
