@@ -125,8 +125,7 @@ progress{width:100%;height:10px;accent-color:#1b57b8}
 .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
 .shots figure{margin:0;border:1px solid #d5dbe1;border-radius:8px;overflow:hidden}.shots img{display:block;width:100%;height:170px;object-fit:cover;object-position:top}
 .shots figcaption{padding:6px 10px;border-top:1px solid #d5dbe1;font-size:13px}
-.findings-wide th{white-space:nowrap}.findings-wide td:nth-child(n+2):not(:nth-child(4)):not(:nth-child(8)){white-space:nowrap}
-.findings-wide td:nth-child(8){min-width:220px}
+.findings-wide th,.findings-wide td{white-space:nowrap}
 .shots img{height:auto;aspect-ratio:4/3}
 .shots img{object-position:left top}
 .trend .h{fill:#c0261b}.trend .m{fill:#f0a35e}.trend .l{fill:#b4bcc6}.trend{display:block}
@@ -282,3 +281,4 @@ label.under{margin-bottom:20px}
 .gauge li.t-bad span::before{background:#c0261b}.gauge li.t-warn span::before{background:#d96500}.gauge li.t-low span::before{background:#8a94a0}.gauge li.t-good span::before{background:#1d8a63}.gauge li.t-none span::before{background:#9cc0ec}
 .gauge li.zero{opacity:.45}.stale{list-style:none;margin:0;padding:0}
 .one-line{white-space:nowrap}.fix-to{display:flex;align-items:baseline;gap:10px;white-space:nowrap}.fix-to b{white-space:nowrap}.fix-to .muted,.fix-to summary{font-size:12px}.fix-to summary{cursor:pointer;color:#1b57b8}.fix-to details>div{white-space:normal;max-width:22em;max-height:9em;overflow:auto;font-size:12px;overflow-wrap:anywhere}
+.findings-wide b.maybe{color:#92500a}

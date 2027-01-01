@@ -21,6 +21,23 @@ const Logic = (() => {
     return needed.sort(compare).pop() || null;
   }
 
+  // 画面が読み込んだ JavaScript の場所 (.../jquery-1.8.0.min.js) から、部品の名前と版を読む
+  function jsLibrary(location) {
+    const file = String(location).split('?')[0].split('/').pop();
+    const m = /^(.+?)[-_.@]v?(\d+(?:\.\d+)+)(?:[.-](?:min|slim))*\.js$/i.exec(file);
+    return m ? { name: m[1], version: m[2] } : { name: file, version: '' };
+  }
+
+  // 外から送った入力が部品に届くと突かれる CVE。届くかどうかは確かめていないので、可能性として出す
+  const FROM_INPUT = {
+    'CVE-2021-44228': '送った文字列がログに出ると突かれる',
+    'CVE-2021-45046': '送った文字列がログに出ると突かれる',
+    'CVE-2022-42889': '送った文字列が置き換え処理に渡ると突かれる',
+    'CVE-2022-22965': '画面の入力の受け取り方によって突かれる',
+    'CVE-2017-5638': 'ファイルの送信の処理で突かれる'
+  };
+  const fromInput = cves => cves.filter(c => FROM_INPUT[c]).map(c => ({ cve: c, how: FROM_INPUT[c] }));
+
   // OpenAPI の paths を、呼び出しと比べられる形にする
   function definedApis(spec) {
     const methods = ['get', 'put', 'post', 'delete', 'patch'];
@@ -176,6 +193,6 @@ const Logic = (() => {
       .sort((a, b) => b.targets.length - a.targets.length || b.high - a.high || b.cves.length - a.cves.length || a.name.localeCompare(b.name));
   }
 
-  return { libraries, detection, upgradeTo, definedApis, recorded, compare, advice, reach, fromHar, kafkaConfig, dataPath, parsePaths };
+  return { libraries, detection, upgradeTo, jsLibrary, fromInput, definedApis, recorded, compare, advice, reach, fromHar, kafkaConfig, dataPath, parsePaths };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;

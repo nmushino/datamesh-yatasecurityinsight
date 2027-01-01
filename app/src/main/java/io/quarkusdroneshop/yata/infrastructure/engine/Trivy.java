@@ -124,6 +124,7 @@ public final class Trivy {
                 int packages = 0;
                 for (JsonNode result : results) {
                     packages += result.path("Packages").size();
+                    var dependencies = new Dependencies(result);
                     excluded += result.path("ExperimentalModifiedFindings").size();
                     for (JsonNode v : result.path("Vulnerabilities")) {
                         String component = v.path("PkgName").asText();
@@ -132,6 +133,7 @@ public final class Trivy {
                         evidence.put("cve", v.path("VulnerabilityID").asText());
                         evidence.put("installed", v.path("InstalledVersion").asText());
                         evidence.put("fixed", v.path("FixedVersion").asText(""));
+                        dependencies.describe(v, evidence);
                         add(findings, "DEPENDENCY-VULN", severity(v.path("Severity").asText()),
                                 "file://" + file.getKey() + "#" + component, "依存する部品に公表済みの脆弱性がある",
                                 evidence);
@@ -166,7 +168,7 @@ public final class Trivy {
         try {
             var version = JSON.readTree(Commands.run(List.of(trivy, "version", "--format", "json")).stdout());
             List<String> command = new ArrayList<>(List.of(trivy, "repo", "--quiet", "--format", "json", "--scanners",
-                    "vuln,secret", "--offline-scan"));
+                    "vuln,secret", "--offline-scan", "--list-all-pkgs"));
             if (offline) {
                 command.addAll(List.of("--skip-db-update", "--skip-java-db-update"));
             }
@@ -188,6 +190,7 @@ public final class Trivy {
         List<Finding> findings = new ArrayList<>();
         for (JsonNode result : report.path("Results")) {
             String file = result.path("Target").asText();
+            var dependencies = new Dependencies(result);
             for (JsonNode v : result.path("Vulnerabilities")) {
                 String component = v.path("PkgName").asText();
                 Map<String, Object> evidence = new LinkedHashMap<>();
@@ -195,6 +198,7 @@ public final class Trivy {
                 evidence.put("cve", v.path("VulnerabilityID").asText());
                 evidence.put("installed", v.path("InstalledVersion").asText());
                 evidence.put("fixed", v.path("FixedVersion").asText(""));
+                dependencies.describe(v, evidence);
                 add(findings, "REPO-VULN", severity(v.path("Severity").asText()), "repo://" + file + "#" + component,
                         "依存する部品に公表済みの脆弱性がある", evidence);
             }
@@ -257,6 +261,7 @@ public final class Trivy {
         }
         List<Finding> findings = new ArrayList<>();
         for (JsonNode result : report.get("Results")) {
+            var dependencies = new Dependencies(result);
             for (JsonNode v : result.path("Vulnerabilities")) {
                 String component = v.path("PkgName").asText();
                 Map<String, Object> evidence = new LinkedHashMap<>();
@@ -264,6 +269,7 @@ public final class Trivy {
                 evidence.put("cve", v.path("VulnerabilityID").asText());
                 evidence.put("installed", v.path("InstalledVersion").asText());
                 evidence.put("fixed", v.path("FixedVersion").asText(""));
+                dependencies.describe(v, evidence);
                 add(findings, "CONTAINER-VULN", severity(v.path("Severity").asText()), "pkg://" + component,
                         "部品に公表済みの脆弱性がある", evidence);
             }

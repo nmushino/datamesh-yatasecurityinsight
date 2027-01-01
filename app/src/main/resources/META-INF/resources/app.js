@@ -1137,7 +1137,17 @@ const libraryCard = async r => {
   const rows = r.findings.filter(f => ['trivy', 'rhacs', 'deps'].includes(f.engine) && f.diff !== 'resolved')
     .map(f => ({ ...f.finding.evidence, severity: f.finding.severity, due: f.record && f.record.due }))
     .filter(c => c.component);
+  // 画面が読み込んでいる弱点のある JavaScript 部品。版は場所のファイル名から読む
+  const web = r.findings.filter(f => f.finding.checkId === 'WEB-JS-LIB' && f.diff !== 'resolved').map(f => {
+    const path = f.finding.location.replace(/^web:\/\//, '');
+    const lib = Logic.jsLibrary(path);
+    return { component: lib.name, installed: lib.version, severity: f.finding.severity, due: f.record && f.record.due,
+      screen: path };
+  });
+  rows.push(...web);
   if (!rows.length) return null;
+  // この回で調べた画面の数
+  const screens = new Set((r.results || []).flatMap(x => x.scope || []).filter(s => s.startsWith('screen:'))).size;
   const saved = await api('/loss');
   // 影響シミュレーションの保存した入力値で試算する。保存がなければ初期値
   const state = saved.state || Loss.initial();
@@ -1156,7 +1166,32 @@ const libraryCard = async r => {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(c);
   }
-  const parts = [...groups.values()].map(list => ({ list, first: list[0],
+  // 同じ部品を、イメージと依存ファイルの両方で調べると、同じ CVE が2回出る。1つにし、依存の情報がある方を残す
+  const unique = list => [...list.reduce((m, c) => {
+    const key = c.cve || c.screen;
+    return m.has(key) && !c.relation ? m : m.set(key, c);
+  }, new Map()).values()];
+  // 画面の診断との関連。画面で見つけたものは「確認」、CVE の性質から推すものは「可能性」
+  const screenLink = list => {
+    const seen = list.map(c => c.screen).filter(Boolean);
+    if (seen.length) return h('span', { title: seen.join('、') }, h('b', {}, '画面で確認'),
+      h('span', { class: 'muted' }, ` ${seen[0]}${seen.length > 1 ? ' ほか' : ''}`));
+    const hits = screens ? Logic.fromInput(list.map(c => c.cve)) : [];
+    if (!hits.length) return '-';
+    return h('span', { title: hits.map(x => `${x.cve}: ${translated(x.how)}`).join('\n') }, h('b', { class: 'maybe' }, '可能性'),
+      h('span', { class: 'muted' }, ' ', hits[0].how));
+  };
+  const dependency = list => {
+    if (list.every(x => x.screen)) return '画面で読み込み';
+    const c = list.find(x => x.relation === 'direct') || list.find(x => x.relation === 'indirect') || list.find(x => x.relation);
+    if (!c) return h('span', { class: 'muted' }, '不明');
+    const label = { direct: '直接', indirect: '間接', os: 'OS の部品' }[c.relation];
+    if (!c.via) return label;
+    const [first, ...rest] = c.via.split(', ');
+    return h('span', { class: 'one-line', title: c.via }, label,
+      h('span', { class: 'muted' }, ` ← ${first.split(':').pop()}${rest.length ? ` ほか` : ''}`));
+  };
+  const parts = [...groups.values()].map(unique).map(list => ({ list, first: list[0],
     level: Math.min(...list.map(c => order.indexOf(c.severity))),
     count: order.map(s => list.filter(c => c.severity === s).length),
     fixed: [...new Set(list.map(c => c.fixed).filter(Boolean))],
@@ -1167,15 +1202,17 @@ const libraryCard = async r => {
   // 直った版は1行にまとめ、元の一覧は開いて見る
   const upgrade = p => {
     const to = Logic.upgradeTo(p.first.installed, p.fixed);
-    if (!to) return h('span', { class: 'muted' }, 'まだありません');
+    if (!to) return h('span', { class: 'muted' }, p.list.every(c => c.screen) ? '新しい版を確かめてください' : 'まだありません');
     return h('div', { class: 'fix-to' }, h('b', {}, `${to} 以上で解消`),
-      p.unfixed ? h('span', { class: 'muted' }, `ほか ${p.unfixed}件は直った版なし`) : null,
+      p.unfixed && !p.list.every(c => c.screen) ? h('span', { class: 'muted' }, `ほか ${p.unfixed}件は直った版なし`) : null,
       p.fixed.length > 1 ? h('details', {}, h('summary', {}, `版の一覧 (${p.fixed.length})`), h('div', {}, p.fixed.join('、'))) : null);
   };
-  return card('ライブラリ', h('div', { class: 'findings-wide' }, table(['重要度', '部品', '現在の版', '直った版', '高', '中', '低', 'CVE', '期限', '年間確率 / 損益'],
-    parts.map(p => [badge(order[p.level]), h('b', {}, p.first.component), p.first.installed || '-',
+  return card('ライブラリ', h('div', { class: 'findings-wide' }, table(['重要度', '部品', '依存', '画面との関連', '現在の版', '直った版', '高', '中', '低', 'CVE', '期限', '年間確率 / 損益'],
+    parts.map(p => [badge(order[p.level]), h('b', {}, p.first.component), dependency(p.list), screenLink(p.list), p.first.installed || '-',
       upgrade(p), ...p.count, ids(p.list), p.due || '-', estimate(p.list)]))),
-    h('p', { class: 'muted' }, '年間確率と損益は、参考値がある CVE だけに表示します。その脆弱性が1つ残っていた場合の試算です。'));
+    h('p', { class: 'muted' }, '年間確率と損益は、参考値がある CVE だけに表示します。その脆弱性が1つ残っていた場合の試算です。'),
+    h('p', { class: 'muted' }, '「画面との関連」の「可能性」は、CVE の性質から推したものです。攻撃はしないので、実際に画面から届くかは確かめていません。表示がない部品が安全とは限りません。'),
+    h('p', { class: 'muted' }, '間接の部品は、← の右にある親の部品を上げるか、版を固定して直します。イメージの中の jar は依存の関係が分からないため、依存ファイルに pom.xml やロックファイルを登録すると表示できます。'));
 };
 
 // 依存関係のファイル (ロックファイル、SBOM) と VEX の登録。次の診断から使う
