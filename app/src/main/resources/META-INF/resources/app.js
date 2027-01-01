@@ -1207,9 +1207,20 @@ const libraryCard = async r => {
       p.unfixed && !p.list.every(c => c.screen) ? h('span', { class: 'muted' }, `ほか ${p.unfixed}件は直った版なし`) : null,
       p.fixed.length > 1 ? h('details', {}, h('summary', {}, `版の一覧 (${p.fixed.length})`), h('div', {}, p.fixed.join('、'))) : null);
   };
-  return card('ライブラリ', h('div', { class: 'findings-wide' }, table(['重要度', '部品', '依存', '画面との関連', '現在の版', '直った版', '高', '中', '低', 'CVE', '期限', '年間確率 / 損益'],
-    parts.map(p => [badge(order[p.level]), h('b', {}, p.first.component), dependency(p.list), screenLink(p.list), p.first.installed || '-',
-      upgrade(p), ...p.count, ids(p.list), p.due || '-', estimate(p.list)]))),
+  // 横にスクロールせずに読めるように、部品の欄に依存と画面との関連を、版の欄に直った版をまとめる
+  const part = p => {
+    const [artifact, group] = p.first.component.split(':').reverse();
+    const link = screenLink(p.list);
+    return h('div', { class: 'part' }, h('b', { title: p.first.component }, artifact),
+      h('div', { class: 'sub' }, group ? h('span', { class: 'muted' }, group) : null, dependency(p.list)),
+      link === '-' ? null : h('div', { class: 'sub' }, link));
+  };
+  const versions = p => h('div', { class: 'part' }, h('span', {}, p.first.installed || '-'), upgrade(p));
+  const counts = p => h('span', { class: 'counts' }, [['t-bad', '高'], ['t-warn', '中'], ['t-low', '低']]
+    .map(([tone, name], i) => p.count[i] ? h('span', { class: tone }, h('span', {}, name), ` ${p.count[i]}`) : null));
+  return card('ライブラリ', h('div', { class: 'findings-wide libraries' }, table(['重要度', '部品', '版', '件数', 'CVE / 期限', '年間確率 / 損益'],
+    parts.map(p => [badge(order[p.level]), part(p), versions(p), counts(p),
+      h('div', { class: 'part' }, ids(p.list), h('span', { class: 'muted' }, p.due || '-')), estimate(p.list)]))),
     h('p', { class: 'muted' }, '年間確率と損益は、参考値がある CVE だけに表示します。その脆弱性が1つ残っていた場合の試算です。'),
     h('p', { class: 'muted' }, '「画面との関連」の「可能性」は、CVE の性質から推したものです。攻撃はしないので、実際に画面から届くかは確かめていません。表示がない部品が安全とは限りません。'),
     h('p', { class: 'muted' }, '間接の部品は、← の右にある親の部品を上げるか、版を固定して直します。イメージの中の jar は依存の関係が分からないため、依存ファイルに pom.xml やロックファイルを登録すると表示できます。'));
