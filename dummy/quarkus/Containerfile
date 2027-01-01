@@ -1,0 +1,6 @@
+# 先に mvn package を実行する。手元だけで動かすダミー。
+FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:latest
+COPY --chown=185 target/quarkus-app /deployments/app/
+ENV QUARKUS_HTTP_HOST=0.0.0.0
+USER 185
+ENTRYPOINT ["java", "-jar", "/deployments/app/quarkus-run.jar"]

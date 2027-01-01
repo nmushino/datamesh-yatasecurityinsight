@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Yata の診断を試すダミー。古い版の部品を、わざと同梱する (コードからは使わない)。手元だけで動かす。 -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>dummy</groupId>
+  <artifactId>yata-dummy-quarkus</artifactId>
+  <version>1.0.0</version>
+  <properties>
+    <maven.compiler.release>21</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <quarkus.platform.version>4.0.1</quarkus.platform.version>
+  </properties>
+  <dependencyManagement>
+    <dependencies>
+      <!-- log4j-core と同じ版にそろえる -->
+      <dependency><groupId>org.apache.logging.log4j</groupId><artifactId>log4j-api</artifactId><version>2.13.3</version></dependency>
+      <dependency><groupId>io.quarkus.platform</groupId><artifactId>quarkus-bom</artifactId>
+        <version>${quarkus.platform.version}</version><type>pom</type><scope>import</scope></dependency>
+    </dependencies>
+  </dependencyManagement>
+  <dependencies>
+    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-rest</artifactId></dependency>
+    <!-- ここから下は、部品の診断で見つけるための古い版 -->
+    <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId><version>2.9.8</version></dependency>
+    <dependency><groupId>commons-collections</groupId><artifactId>commons-collections</artifactId><version>3.2.2</version></dependency>
+    <dependency><groupId>org.apache.commons</groupId><artifactId>commons-text</artifactId><version>1.9</version></dependency>
+    <dependency><groupId>org.apache.logging.log4j</groupId><artifactId>log4j-core</artifactId><version>2.13.3</version></dependency>
+  </dependencies>
+  <build>
+    <plugins>
+      <plugin><groupId>io.quarkus.platform</groupId><artifactId>quarkus-maven-plugin</artifactId>
+        <version>${quarkus.platform.version}</version><extensions>true</extensions>
+        <executions><execution><goals><goal>build</goal></goals></execution></executions></plugin>
+    </plugins>
+  </build>
+</project>

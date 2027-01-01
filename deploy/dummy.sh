@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Yata の診断を試すダミーを起動・停止する。先に deploy/podman.sh up をしておく。
-#   deploy/dummy.sh up [web|data|kafka|image|all]   起動して、Yata に対象として登録する (既定は web)
+#   deploy/dummy.sh up [web|data|kafka|image|quarkus|all]   起動して、Yata に対象として登録する (既定は web)
 #       web    画面の診断の練習用 (5つ)
 #       data   Postgres、Iceberg、MCP サーバの「弱点あり」と「直した形」(6つ)
 #       kafka  試験用の Kafka。deploy/dummy.sh up kafka [構成] で、ミスの入れ方を選ぶ (既定は read-all)
 #       image  試験用のレジストリと、調べるイメージ
+#       quarkus  画面の弱点と古い部品を持つ Quarkus アプリ (画面と部品の両方を診断する)
 #   deploy/dummy.sh scan   登録したダミーを順に診断して、結果を表示する
 #   deploy/dummy.sh down   すべて停止する (Yata の対象と結果は残る)
 set -euo pipefail
@@ -101,6 +102,20 @@ up_image() {
   register image
 }
 
+up_quarkus() {
+  mvn -o -q -B -f dummy/quarkus/pom.xml clean package
+  podman build -q --pull=never -t localhost/yata-dummy-quarkus dummy/quarkus < /dev/null >/dev/null
+  mkdir -p "$DATA/quarkus"
+  command rm -f "$DATA/quarkus/app.tar"
+  podman save --format oci-archive -o "$DATA/quarkus/app.tar" localhost/yata-dummy-quarkus >/dev/null
+  start_server quarkus-registry deploy/local/registry.py 15056 quarkus="$DATA/quarkus/app.tar"
+  for _ in $(seq 60); do grep -q '^quarkus sha256:' "$DATA/quarkus-registry.log" && break; sleep 1; done
+  register quarkus   # 所有確認の値を先に受け取る
+  podman rm -f yata-dummy-quarkus >/dev/null 2>&1 || true
+  podman run -d --name yata-dummy-quarkus -p 127.0.0.1:18530:18530 -v "$DATA:/data:ro" \
+    localhost/yata-dummy-quarkus >/dev/null < /dev/null
+}
+
 mkdir -p "$DATA"; chmod 755 "$DATA"
 case "${1:-up}" in
   up)
@@ -109,8 +124,9 @@ case "${1:-up}" in
       data) up_data ;;
       kafka) up_kafka "${3:-}" ;;
       image) up_image ;;
-      all) up_web; up_data; up_kafka; up_image ;;
-      *) echo "使い方: $0 up [web|data|kafka|image|all]" >&2; exit 1 ;;
+      quarkus) up_quarkus ;;
+      all) up_web; up_data; up_kafka; up_image; up_quarkus ;;
+      *) echo "使い方: $0 up [web|data|kafka|image|quarkus|all]" >&2; exit 1 ;;
     esac
     ;;
   scan) register --scan ;;
@@ -120,6 +136,8 @@ case "${1:-up}" in
     podman rm -f yata-e2e-kafka yata-e2e-registry >/dev/null 2>&1 || true
     for v in bad fixed; do stop_server "iceberg-$v" dummy/iceberg.py; stop_server "mcp-$v" dummy/mcp.py; done
     stop_server registry deploy/local/registry.py
+    stop_server quarkus-registry deploy/local/registry.py
+    podman rm -f yata-dummy-quarkus >/dev/null 2>&1 || true
     ;;
-  *) echo "使い方: $0 up [web|data|kafka|image|all] | scan | down" >&2; exit 1 ;;
+  *) echo "使い方: $0 up [web|data|kafka|image|quarkus|all] | scan | down" >&2; exit 1 ;;
 esac

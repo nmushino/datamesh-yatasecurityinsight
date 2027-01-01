@@ -109,7 +109,7 @@ public class DummyApi {
         }
         var root = java.nio.file.Path.of(home.get()).toAbsolutePath();
         Map<Integer, String> dummies = new LinkedHashMap<>(Map.of(18506, "dummy-mcp-bad", 18507, "dummy-mcp-fixed",
-                18510, "dummy-iceberg-bad", 18511, "dummy-iceberg-fixed"));
+                18510, "dummy-iceberg-bad", 18511, "dummy-iceberg-fixed", 18530, "dummy-quarkus"));
         var patterns = root.resolve("dummy/patterns.json");
         if (Files.exists(patterns)) {
             for (JsonNode p : Db.JSON.readTree(Files.readString(patterns))) {
@@ -253,24 +253,31 @@ public class DummyApi {
                 }
                 targets.put("dummy-kafka", Map.of("kafka", Map.of("configFile", "probe.json")));
             }
-            case "image" -> targets.put("dummy-image", Map.of("image", Map.of("ref", image(data))));
-            default -> throw new BadRequestException("web、data、kafka、image のどれかを指定してください");
+            case "image" -> targets.put("dummy-image",
+                    Map.of("image", Map.of("ref", image(data, "registry.log", "signed", 15055, "image"))));
+            // 画面と部品の両方を、1つの対象で診断する
+            case "quarkus" -> targets.put("dummy-quarkus", Map.of(
+                    "web", Map.of("baseUrl", "http://localhost:18530", "startPath", "/", "maxMinutes", 3,
+                            "screens", List.of(), "excludes", List.of()),
+                    "image", Map.of("ref", image(data, "quarkus-registry.log", "quarkus", 15056, "quarkus"))));
+            default -> throw new BadRequestException("web、data、kafka、image、quarkus のどれかを指定してください");
         }
         return targets;
     }
 
     /** 試験用のレジストリが出した sha256 を読む。 */
-    private static String image(java.nio.file.Path data) throws IOException {
-        var log = data.resolve("registry.log");
+    private static String image(java.nio.file.Path data, String file, String name, int port, String kind)
+            throws IOException {
+        var log = data.resolve(file);
         if (Files.exists(log)) {
             for (String line : Files.readAllLines(log)) {
                 String[] part = line.split(" ");
-                if (part.length == 2 && "signed".equals(part[0]) && part[1].matches("sha256:[0-9a-f]{64}")) {
-                    return "localhost:15055/signed@" + part[1];
+                if (part.length == 2 && name.equals(part[0]) && part[1].matches("sha256:[0-9a-f]{64}")) {
+                    return "localhost:" + port + "/" + name + "@" + part[1];
                 }
             }
         }
-        throw new BadRequestException("先に deploy/dummy.sh up image を実行してください");
+        throw new BadRequestException("先に deploy/dummy.sh up " + kind + " を実行してください");
     }
 
     private static String secret(String name) {
