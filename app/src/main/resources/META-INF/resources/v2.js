@@ -39,16 +39,23 @@ pages.dashboard = async () => {
       return e;
     };
     const sum = parts.reduce((n, p) => n + p[1], 0) || 1;
+    const shown = parts.filter(p => p[1]).length;
+    const ring = (tone, extra) => svg('circle', { class: tone, cx: 21, cy: 21, r: 15.9155, ...extra });
     let offset = 25;
-    const arcs = parts.map(([name, n, tone]) => {
-      const length = n / sum * 100;
-      const arc = svg('circle', { class: 'arc ' + tone, cx: 21, cy: 21, r: 15.9155, 'stroke-dasharray': `${length} ${100 - length}`,
-        'stroke-dashoffset': offset });
+    const arcs = parts.filter(p => p[1]).map(([name, n, tone]) => {
+      const length = n / sum * 100, drawn = shown > 1 ? Math.max(length - 0.9, 0.6) : length;
+      const arc = ring('arc ' + tone, { 'stroke-dasharray': `${drawn} ${100 - drawn}`, 'stroke-dashoffset': offset });
+      arc.append(svg('title', {}, `${translated(name)} ${n} (${Math.round(length)}%)`));
       offset -= length;
       return arc;
     });
-    return card(label, h('div', { class: 'donut' }, svg('svg', { viewBox: '0 0 42 42', width: 96, height: 96, role: 'img', 'aria-label': label }, ...arcs),
-      h('ul', {}, parts.map(([name, n, tone]) => h('li', { class: tone }, h('span', {}, name), h('b', {}, n))))));
+    // 中央には、最初の区分 (いちばん注意する状態) の割合を出す
+    const [first, count, tone] = parts[0];
+    return card(label, h('div', { class: 'donut' }, svg('svg', { viewBox: '0 0 42 42', width: 128, height: 128, role: 'img', 'aria-label': label },
+      ring('track', {}), ...arcs,
+      svg('text', { class: 'share ' + tone, x: 21, y: 21.5 }, `${Math.round(count / sum * 100)}%`),
+      svg('text', { class: 'caption', x: 21, y: 26.5 }, translated(first))),
+      h('ul', {}, parts.map(([name, n, tone]) => h('li', { class: tone + (n ? '' : ' zero') }, h('span', {}, name), h('b', {}, n))))));
   };
   const outcomes = (name, test, tone) => [name, targets.filter(test).length, tone];
   const judged = tone => t => t.outcome && toneOf(t.outcome) === tone;
