@@ -12,6 +12,15 @@ const Logic = (() => {
     return ['OK', '合格'];
   }
 
+  // 直った版の欄 (CVE ごとに「2.9.10.8, 2.12.7」のような形) から、今の版より上で、全部が直る最も低い版を選ぶ。
+  // CVE ごとには今の版に最も近い版を選び、その中の最も高い版にする
+  function upgradeTo(installed, fixes) {
+    const compare = (a, b) => a.localeCompare(b, 'en', { numeric: true });
+    const needed = fixes.map(text => String(text || '').split(',').map(v => v.trim()).filter(Boolean).sort(compare)
+      .find(v => !installed || compare(v, installed) > 0)).filter(Boolean);
+    return needed.sort(compare).pop() || null;
+  }
+
   // OpenAPI の paths を、呼び出しと比べられる形にする
   function definedApis(spec) {
     const methods = ['get', 'put', 'post', 'delete', 'patch'];
@@ -167,6 +176,6 @@ const Logic = (() => {
       .sort((a, b) => b.targets.length - a.targets.length || b.high - a.high || b.cves.length - a.cves.length || a.name.localeCompare(b.name));
   }
 
-  return { libraries, detection, definedApis, recorded, compare, advice, reach, fromHar, kafkaConfig, dataPath, parsePaths };
+  return { libraries, detection, upgradeTo, definedApis, recorded, compare, advice, reach, fromHar, kafkaConfig, dataPath, parsePaths };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;

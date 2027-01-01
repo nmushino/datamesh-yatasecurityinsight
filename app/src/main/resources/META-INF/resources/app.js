@@ -1160,12 +1160,21 @@ const libraryCard = async r => {
     level: Math.min(...list.map(c => order.indexOf(c.severity))),
     count: order.map(s => list.filter(c => c.severity === s).length),
     fixed: [...new Set(list.map(c => c.fixed).filter(Boolean))],
+    unfixed: list.filter(c => !c.fixed).length,
     due: list.map(c => c.due).filter(Boolean).sort()[0] }))
     .sort((a, b) => a.level - b.level || b.count[0] - a.count[0] || b.list.length - a.list.length);
-  const ids = list => { const all = list.map(c => c.cve).filter(Boolean); return all.length ? [all.slice(0, 3).map((id, i) => [i ? '、' : '', cveRef(id)]), all.length > 3 ? ` ほか ${all.length - 3}件` : ''] : '-'; };
+  const ids = list => { const all = list.map(c => c.cve).filter(Boolean); return all.length ? h('span', { class: 'one-line' }, cveRef(all[0]), all.length > 1 ? h('span', { class: 'muted', title: all.slice(1).join('、') }, ` ほか ${all.length - 1}件`) : null) : '-'; };
+  // 直った版は1行にまとめ、元の一覧は開いて見る
+  const upgrade = p => {
+    const to = Logic.upgradeTo(p.first.installed, p.fixed);
+    if (!to) return h('span', { class: 'muted' }, 'まだありません');
+    return h('div', { class: 'fix-to' }, h('b', {}, `${to} 以上で解消`),
+      p.unfixed ? h('span', { class: 'muted' }, `ほか ${p.unfixed}件は直った版なし`) : null,
+      p.fixed.length > 1 ? h('details', {}, h('summary', {}, `版の一覧 (${p.fixed.length})`), h('div', {}, p.fixed.join('、'))) : null);
+  };
   return card('ライブラリ', h('div', { class: 'findings-wide' }, table(['重要度', '部品', '現在の版', '直った版', '高', '中', '低', 'CVE', '期限', '年間確率 / 損益'],
     parts.map(p => [badge(order[p.level]), h('b', {}, p.first.component), p.first.installed || '-',
-      p.fixed.join('、') || h('span', { class: 'muted' }, 'まだありません'), ...p.count, ids(p.list), p.due || '-', estimate(p.list)]))),
+      upgrade(p), ...p.count, ids(p.list), p.due || '-', estimate(p.list)]))),
     h('p', { class: 'muted' }, '年間確率と損益は、参考値がある CVE だけに表示します。その脆弱性が1つ残っていた場合の試算です。'));
 };
 
