@@ -235,11 +235,6 @@ body.recording{display:flex;flex-direction:column;height:100vh;margin:0;padding:
 .recbar span{flex:1;min-width:200px;font-weight:700}
 .recording iframe{flex:1;width:100%;border:0}
 .overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;align-items:stretch}.overview>*{margin:0}
-.donut{display:flex;align-items:center;gap:16px}.donut svg{flex:none}.donut .arc{fill:none;stroke-width:6}
-.donut .arc.t-bad{stroke:#c0261b}.donut .arc.t-warn{stroke:#d96500}.donut .arc.t-low{stroke:#8a94a0}.donut .arc.t-good{stroke:#1d8a63}.donut .arc.t-none{stroke:#9cc0ec}
-.donut ul,.stale{list-style:none;margin:0;padding:0}.donut ul{flex:1}.donut li span{white-space:nowrap}.donut li,.stale li{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
-.donut li span::before{content:"";display:inline-block;width:10px;height:10px;margin-right:6px}
-.donut li.t-bad span::before{background:#c0261b}.donut li.t-warn span::before{background:#d96500}.donut li.t-low span::before{background:#8a94a0}.donut li.t-good span::before{background:#1d8a63}.donut li.t-none span::before{background:#9cc0ec}
 .stale li>span{color:#92500a;white-space:nowrap}.stale a{overflow-wrap:anywhere}
 .direction{white-space:nowrap}.direction b{font-size:20px;margin-right:6px}.direction.up{color:#c0261b}.direction.down{color:#1d8a63}.direction.flat{color:#5b6773}
 .cves{display:flex;flex-direction:column;gap:2px;max-height:180px;overflow:auto;white-space:nowrap}
@@ -277,9 +272,12 @@ fieldset.part .url-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-sta
 .gap{margin-top:14px}
 .probe{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:11em}.probe button{padding:4px 14px}
 label.under{margin-bottom:20px}
-/* ダッシュボードの円グラフ */
-.donut{gap:18px}.donut svg{overflow:visible;shape-rendering:geometricPrecision}
-.donut .arc,.donut .track{fill:none;stroke-width:5.2;transition:stroke-width .15s}.donut .track{stroke:#eef1f5}.donut .arc:hover{stroke-width:6.4}
-.donut .share{font-size:7.5px;font-weight:800;text-anchor:middle;fill:#1b2a44}.donut .share.t-bad{fill:#c0261b}.donut .caption{font-size:3.1px;text-anchor:middle;fill:#5b6b82}
-.donut li{align-items:center;padding:4px 0;border-bottom:1px solid #eef1f5}.donut li:last-child{border-bottom:0}.donut li span::before{border-radius:50%}
-.donut li b{font-size:16px}.donut li.zero{opacity:.45}
+/* ダッシュボードの半円のゲージ */
+.gauge svg{display:block;width:100%;max-width:230px;margin:0 auto}.gauge .arc,.gauge .track{fill:none;stroke-width:12}.gauge .track{stroke:#eef1f5}
+.gauge .arc.t-bad{stroke:#c0261b}.gauge .arc.t-warn{stroke:#d96500}.gauge .arc.t-low{stroke:#8a94a0}.gauge .arc.t-good{stroke:#1d8a63}.gauge .arc.t-none{stroke:#9cc0ec}
+.gauge .share{font-size:18px;font-weight:800;text-anchor:middle;fill:#1b2a44}.gauge .share.t-bad{fill:#c0261b}.gauge .caption{font-size:7px;text-anchor:middle;fill:#5b6b82}
+.gauge ul{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:1fr 1fr;column-gap:16px}
+.gauge li,.stale li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0}.gauge li span{white-space:nowrap}
+.gauge li span::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.gauge li.t-bad span::before{background:#c0261b}.gauge li.t-warn span::before{background:#d96500}.gauge li.t-low span::before{background:#8a94a0}.gauge li.t-good span::before{background:#1d8a63}.gauge li.t-none span::before{background:#9cc0ec}
+.gauge li.zero{opacity:.45}.stale{list-style:none;margin:0;padding:0}

@@ -40,21 +40,22 @@ pages.dashboard = async () => {
     };
     const sum = parts.reduce((n, p) => n + p[1], 0) || 1;
     const shown = parts.filter(p => p[1]).length;
-    const ring = (tone, extra) => svg('circle', { class: tone, cx: 21, cy: 21, r: 15.9155, ...extra });
-    let offset = 25;
+    // 半円のゲージ。pathLength を 100 にして、長さを割合で指定する
+    const half = (tone, extra) => svg('path', { class: tone, d: 'M10 60A50 50 0 0 1 110 60', pathLength: 100, ...extra });
+    let used = 0;
     const arcs = parts.filter(p => p[1]).map(([name, n, tone]) => {
-      const length = n / sum * 100, drawn = shown > 1 ? Math.max(length - 0.9, 0.6) : length;
-      const arc = ring('arc ' + tone, { 'stroke-dasharray': `${drawn} ${100 - drawn}`, 'stroke-dashoffset': offset });
+      const length = n / sum * 100, drawn = shown > 1 ? Math.max(length - 0.8, 0.6) : length;
+      const arc = half('arc ' + tone, { 'stroke-dasharray': `${drawn} 100`, 'stroke-dashoffset': -used });
       arc.append(svg('title', {}, `${translated(name)} ${n} (${Math.round(length)}%)`));
-      offset -= length;
+      used += length;
       return arc;
     });
     // 中央には、最初の区分 (いちばん注意する状態) の割合を出す
     const [first, count, tone] = parts[0];
-    return card(label, h('div', { class: 'donut' }, svg('svg', { viewBox: '0 0 42 42', width: 128, height: 128, role: 'img', 'aria-label': label },
-      ring('track', {}), ...arcs,
-      svg('text', { class: 'share ' + tone, x: 21, y: 21.5 }, `${Math.round(count / sum * 100)}%`),
-      svg('text', { class: 'caption', x: 21, y: 26.5 }, translated(first))),
+    return card(label, h('div', { class: 'gauge' }, svg('svg', { viewBox: '0 0 120 68', role: 'img', 'aria-label': label },
+      half('track', {}), ...arcs,
+      svg('text', { class: 'share ' + tone, x: 60, y: 52 }, `${Math.round(count / sum * 100)}%`),
+      svg('text', { class: 'caption', x: 60, y: 64 }, translated(first))),
       h('ul', {}, parts.map(([name, n, tone]) => h('li', { class: tone + (n ? '' : ' zero') }, h('span', {}, name), h('b', {}, n))))));
   };
   const outcomes = (name, test, tone) => [name, targets.filter(test).length, tone];
