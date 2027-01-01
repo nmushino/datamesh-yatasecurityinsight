@@ -250,7 +250,7 @@ final class Probe {
             var all = get(admin.describeConfigs(List.of(resource)).all()).get(resource);
             String location = "kafka://broker/" + node.idString() + "/";
             setting(all.get("ssl.enabled.protocols"), "KAFKA-CFG-TLS-VERSION", "HIGH", location,
-                    "古い版の TLS が有効になっている",
+                    "古いバージョンの TLS が有効になっている",
                     v -> List.of(v.split(",")).stream().anyMatch(p -> p.trim().matches("SSLv.*|TLSv1|TLSv1\\.1")));
             setting(all.get("ssl.endpoint.identification.algorithm"), "KAFKA-CFG-HOSTNAME", "MEDIUM", location,
                     "証明書のホスト名の確認が無効になっている", String::isBlank);

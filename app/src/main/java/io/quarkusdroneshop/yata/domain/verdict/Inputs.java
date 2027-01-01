@@ -43,7 +43,7 @@ public final class Inputs {
         return sameImage(results);
     }
 
-    /** 署名を確かめたイメージと、部品を調べたイメージが同じと確認できなければ、署名の確認は失敗にする。 */
+    /** 署名を確かめたイメージと、コンポーネントを調べたイメージが同じと確認できなければ、署名の確認は失敗にする。 */
     private static List<EngineResult> sameImage(List<EngineResult> results) {
         List<EngineResult> scanners = results.stream()
                 .filter(r -> r.engine().equals("trivy") || r.engine().equals("rhacs")).toList();
@@ -54,7 +54,7 @@ public final class Inputs {
             if (mismatch) {
                 out.add(new EngineResult(r.engine(), r.engineVersion(), r.feedDate(), r.mode(), r.startedAt(),
                         List.of(new CheckResult("IMAGE-SIGNATURE", Status.ERROR,
-                                "部品を調べたイメージと同じものか確認できません")),
+                                "コンポーネントを調べたイメージと同じものか確認できません")),
                         List.of(), r.scope(), r.subjects(), r.coverage(),
                         r.reach()));
             } else {

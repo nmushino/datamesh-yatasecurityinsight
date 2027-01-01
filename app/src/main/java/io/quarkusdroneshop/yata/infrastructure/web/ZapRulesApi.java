@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Optional;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
-/** ZAP の検査ルールの今の版と公開版を見せ、管理者の指示で取り込む。 */
+/** ZAP の検査ルールの今のバージョンと公開バージョンを見せ、管理者の指示で取り込む。 */
 @Path("/api/admin/zap-rules")
 public class ZapRulesApi {
 

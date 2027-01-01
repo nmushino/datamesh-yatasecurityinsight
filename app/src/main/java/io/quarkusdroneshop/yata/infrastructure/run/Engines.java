@@ -171,7 +171,7 @@ public class Engines {
         }
         JsonNode image = config.get("image");
         if (image != null) {
-            stage.accept("部品の検査");
+            stage.accept("コンポーネントの検査");
             String ref = image.path("ref").asText();
             Path vex = vex(config);
             try {

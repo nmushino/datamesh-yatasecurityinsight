@@ -10,8 +10,8 @@ import java.util.Map;
 import java.util.TreeSet;
 
 /**
- * Trivy の部品の一覧 (--list-all-pkgs) から、依存の関係を読む。
- * ロックファイル、pom.xml、SBOM は直接か間接かが分かる。OS の部品は、使っている部品だけが分かる。
+ * Trivy のコンポーネントの一覧 (--list-all-pkgs) から、依存の関係を読む。
+ * ロックファイル、pom.xml、SBOM は直接か間接かが分かる。OS のコンポーネントは、使っているコンポーネントだけが分かる。
  * イメージの中の jar には依存の情報がないので、何も足さない。
  */
 final class Dependencies {
@@ -39,7 +39,7 @@ final class Dependencies {
         }
     }
 
-    /** OS の部品の版は、指摘では「エポック:版-リリース」になる。 */
+    /** OS のコンポーネントのバージョンは、指摘では「エポック:バージョン-リリース」になる。 */
     private static String version(JsonNode p) {
         String version = p.path("Version").asText();
         if (p.hasNonNull("Release")) {
@@ -48,7 +48,7 @@ final class Dependencies {
         return p.path("Epoch").asInt() > 0 ? p.path("Epoch").asInt() + ":" + version : version;
     }
 
-    /** 指摘の部品の relation (direct, indirect, os) と via (名前の並び) を evidence に足す。 */
+    /** 指摘のコンポーネントの relation (direct, indirect, os) と via (名前の並び) を evidence に足す。 */
     void describe(JsonNode vulnerability, Map<String, Object> evidence) {
         String id = vulnerability.path("PkgID").asText("");
         if (!packages.containsKey(id)) {
@@ -74,7 +74,7 @@ final class Dependencies {
         }
     }
 
-    /** この部品を連れてきた、直接の依存の名前。循環があっても終わる。 */
+    /** このコンポーネントを連れてきた、直接の依存の名前。循環があっても終わる。 */
     private TreeSet<String> roots(String id) {
         var found = new TreeSet<String>();
         var seen = new HashSet<String>();

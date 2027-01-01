@@ -118,7 +118,7 @@ pages.permissions = async name => {
   draw();
   return [title('権限の設定', h('a', { class: 'button', href: '#target/' + name }, '対象へ戻る')),
     h('p', { class: 'muted' }, saved.version
-      ? `対象: ${name}　確定した版 ${saved.version} (${saved.latest.by}、${time(saved.latest.at)})`
+      ? `対象: ${name}　確定したバージョン ${saved.version} (${saved.latest.by}、${time(saved.latest.at)})`
       : `対象: ${name}　まだ確定していません。診断は、登録した設定を使います。`),
     saved.draft && h('p', { class: 'warn' }, '下書きを表示しています。確定するまで、診断には使いません。'),
     saved.draft && unmapped && h('p', { class: 'warn' }, `役割に対応が付かない名前: ${unmapped}。その表は未定にしました。`),

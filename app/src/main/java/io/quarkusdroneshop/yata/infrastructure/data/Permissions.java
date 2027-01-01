@@ -7,7 +7,7 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
-/** 確定した権限の表。対象ごとに、版を足して残す。 */
+/** 確定した権限の表。対象ごとに、バージョンを足して残す。 */
 public final class Permissions {
 
     private Permissions() {}
@@ -16,7 +16,7 @@ public final class Permissions {
         return "permissions:" + target;
     }
 
-    /** 保存した版の一覧 (古い順)。 */
+    /** 保存したバージョンの一覧 (古い順)。 */
     public static JsonNode versions(Db db, String target) {
         Map<String, Object> row = db.first("SELECT value FROM setting WHERE key = ?", key(target));
         try {
@@ -26,7 +26,7 @@ public final class Permissions {
         }
     }
 
-    /** 確定した版があれば、Postgres の試験の表を置き換える。版がなければ、設定のまま。 */
+    /** 確定したバージョンがあれば、Postgres の試験の表を置き換える。バージョンがなければ、設定のまま。 */
     public static void apply(Db db, String target, JsonNode config) {
         if (!(config.get("postgres") instanceof ObjectNode postgres)) {
             return;
@@ -37,7 +37,7 @@ public final class Permissions {
         }
         Matrix matrix = Db.JSON.convertValue(versions.get(versions.size() - 1).get("matrix"), Matrix.class);
         JsonNode latest = versions.get(versions.size() - 1);
-        postgres.put("basis", "権限の表 版 " + versions.size() + "、確定 " + latest.path("by").asText() + " "
+        postgres.put("basis", "権限の表 バージョン " + versions.size() + "、確定 " + latest.path("by").asText() + " "
                 + latest.path("at").asText());
         // 列と行の指定は、設定にあるものを引き継ぐ
         Map<String, JsonNode> configured = new HashMap<>();

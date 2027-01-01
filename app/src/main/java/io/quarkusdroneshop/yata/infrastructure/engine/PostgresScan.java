@@ -49,7 +49,7 @@ public final class PostgresScan {
 
     /**
      * @param undecided 確定した権限の表を使う場合だけ指定する。null でなければ、表にない表も未定にする
-     * @param basis     期待値の出どころ (権限の表の版)。結果に残す
+     * @param basis     期待値の出どころ (権限の表のバージョン)。結果に残す
      */
     public record Config(String host, int port, String database, String sslmode, List<Role> roles,
                          List<Table> tables, List<String> undecided, String basis, List<Table> patterns) {
@@ -109,7 +109,7 @@ public final class PostgresScan {
             if (ssl.equals("disable") || connects(config, "disable", user, password)) {
                 scan.add("PG-TLS", "HIGH", base, "暗号化していない Postgres の接続を受け付ける", Map.of());
             }
-            // 未定の表: 権限の表で未定にした表と、版にない表
+            // 未定の表: 権限の表で未定にした表と、バージョンにない表
             Set<String> open = new TreeSet<>();
             Set<String> existing = new TreeSet<>();
             if (config.undecided() != null) {

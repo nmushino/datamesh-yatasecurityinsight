@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Logic = require('../../main/resources/META-INF/resources/logic.js');
 
-test('画面の JavaScript の場所から名前と版を読む', () => {
+test('画面の JavaScript の場所から名前とバージョンを読む', () => {
   assert.deepEqual(Logic.jsLibrary('/static/jquery-1.8.0.min.js'), { name: 'jquery', version: '1.8.0' });
   assert.deepEqual(Logic.jsLibrary('/js/app.js?v=2'), { name: 'app.js', version: '' });
 });

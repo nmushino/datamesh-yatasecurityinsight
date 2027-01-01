@@ -25,8 +25,8 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManagerFactory;
 
 /**
- * クライアントライブラリを使わずに1つだけ要求を送り、認証や TLS なしで応答が返るかを確かめる。
- * ライブラリは「切断された」と「届かない」を区別できないため。
+ * クライアントコンポーネントを使わずに1つだけ要求を送り、認証や TLS なしで応答が返るかを確かめる。
+ * コンポーネントは「切断された」と「届かない」を区別できないため。
  */
 final class Wire {
 

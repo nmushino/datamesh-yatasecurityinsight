@@ -30,9 +30,9 @@ public record Definition(Map<String, String> principals, List<Asset> assets) {
     /**
      * 確定した表に、定義を重ねる。定義にない表は、今の指定のまま残す。
      *
-     * @param current    確定した版。なければ null
+     * @param current    確定したバージョン。なければ null
      * @param roles      対象の役割
-     * @param configured 登録した設定の表。版がなく、定義にもない表は未定にする
+     * @param configured 登録した設定の表。バージョンがなく、定義にもない表は未定にする
      */
     public Merged merge(Matrix current, List<String> roles, List<String> configured) {
         Map<String, Matrix.Level> bases = new LinkedHashMap<>();

@@ -26,7 +26,7 @@ import org.w3c.dom.NodeList;
 import org.xml.sax.SAXException;
 
 /**
- * ZAP の検査ルールのアドオン。置き場所にあるものをコンテナに足し、入っている版が公開版の最新かを確かめる。
+ * ZAP の検査ルールのアドオン。置き場所にあるものをコンテナに足し、入っているバージョンが公開バージョンの最新かを確かめる。
  * ルールの日付は「最新だと最後に確かめた日時」にする。取得は {@link ZapRules} だけが行う。
  */
 public final class ZapAddons {
@@ -69,12 +69,12 @@ public final class ZapAddons {
         try {
             String published = publishedDigest(fetch(releaseUrl));
             if (repoDigests.contains(published)) {
-                log.accept("ZAP 本体のイメージは公開版と同じです");
+                log.accept("ZAP 本体のイメージは公開バージョンと同じです");
                 return null;
             }
             return "ZAP 本体に新しいイメージがあります (" + published.substring(0, 19) + ")。取得はしていません";
         } catch (IOException | IllegalArgumentException e) {
-            log.accept("ZAP 本体の新しい版を確かめられませんでした: " + e.getMessage());
+            log.accept("ZAP 本体の新しいバージョンを確かめられませんでした: " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -84,7 +84,7 @@ public final class ZapAddons {
     static String publishedDigest(byte[] tagJson) throws IOException {
         String digest = new tools.jackson.databind.ObjectMapper().readTree(tagJson).path("digest").asText("");
         if (!digest.matches("sha256:[0-9a-f]{64}")) {
-            throw new IOException("公開版の情報の形式が違います");
+            throw new IOException("公開バージョンの情報の形式が違います");
         }
         return digest;
     }
@@ -100,8 +100,8 @@ public final class ZapAddons {
     }
 
     /**
-     * 公開版と比べ、最新なら今の日時を記録して返す。新しい版がある場合と一覧を読めない場合は、
-     * 同じ版の組で前に確かめた日時を返す。一度も確かめていなければ null。
+     * 公開バージョンと比べ、最新なら今の日時を記録して返す。新しいバージョンがある場合と一覧を読めない場合は、
+     * 同じバージョンの組で前に確かめた日時を返す。一度も確かめていなければ null。
      */
     String confirmedAt(Collection<String> installedFiles, java.util.function.Consumer<String> log) throws IOException {
         Map<String, String> installed = latest(installedFiles);
@@ -113,12 +113,12 @@ public final class ZapAddons {
                 String now = OffsetDateTime.now().truncatedTo(ChronoUnit.SECONDS).toString();
                 Files.createDirectories(directory);
                 Files.writeString(record, now + " " + installed + "\n");
-                log.accept("検査ルールは公開版の最新です " + installed);
+                log.accept("検査ルールは公開バージョンの最新です " + installed);
                 return now;
             }
-            log.accept("! ZAP の検査ルールに新しい版があります (" + String.join(", ", behind) + ")。取得はしていません");
+            log.accept("! ZAP の検査ルールに新しいバージョンがあります (" + String.join(", ", behind) + ")。取得はしていません");
         } catch (IOException | IllegalArgumentException e) {
-            log.accept("公開版の一覧を読めませんでした: " + e.getMessage());
+            log.accept("公開バージョンの一覧を読めませんでした: " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -131,7 +131,7 @@ public final class ZapAddons {
         return null;
     }
 
-    /** ファイル名の一覧から、ルールのアドオンごとの一番新しい版を選ぶ。 */
+    /** ファイル名の一覧から、ルールのアドオンごとの一番新しいバージョンを選ぶ。 */
     static Map<String, String> latest(Collection<String> files) {
         Map<String, String> result = new TreeMap<>();
         for (String file : files) {
@@ -143,7 +143,7 @@ public final class ZapAddons {
         return result;
     }
 
-    /** 公開版より古いもの。一覧にないもの、入っていないものがあれば例外。 */
+    /** 公開バージョンより古いもの。一覧にないもの、入っていないものがあれば例外。 */
     static List<String> behind(Map<String, String> installed, byte[] versionsXml) throws IOException {
         try {
             var factory = DocumentBuilderFactory.newInstance();
@@ -153,7 +153,7 @@ public final class ZapAddons {
             for (String name : RULE_ADDONS) {
                 NodeList entry = document.getElementsByTagName("addon_" + name);
                 if (entry.getLength() != 1 || !installed.containsKey(name)) {
-                    throw new IOException(name + " の版を確かめられません");
+                    throw new IOException(name + " のバージョンを確かめられません");
                 }
                 String published = ((Element) entry.item(0)).getElementsByTagName("version").item(0)
                         .getTextContent().strip();

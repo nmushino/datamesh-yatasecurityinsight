@@ -71,8 +71,8 @@ public final class Zap {
 
     private static final Map<String, String> SUMMARIES = Map.of("WEB-HEADERS", "セキュリティヘッダーが足りない",
             "WEB-CLICKJACKING", "クリックジャッキングを防いでいない", "WEB-COOKIE", "Cookie の属性が足りない",
-            "WEB-PII", "応答に個人情報らしい値がある", "WEB-SERVER-VERSION", "サーバーの版が分かる",
-            "WEB-ERROR-DISPLAY", "エラーの内部情報が見える", "WEB-JS-LIB", "弱点のある JavaScript 部品",
+            "WEB-PII", "応答に個人情報らしい値がある", "WEB-SERVER-VERSION", "サーバーのバージョンが分かる",
+            "WEB-ERROR-DISPLAY", "エラーの内部情報が見える", "WEB-JS-LIB", "弱点のある JavaScript コンポーネント",
             "WEB-OTHER", "その他の指摘", "WEB-INJECTION", "入力がそのまま実行や表示に使われる (注入)");
 
     private static final List<String> CHECKS = List.of("WEB-HEADERS", "WEB-CLICKJACKING", "WEB-COOKIE", "WEB-PII",

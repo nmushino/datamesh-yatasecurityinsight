@@ -51,7 +51,7 @@ public class Evaluator {
             Verdict verdict = Judge.judge(kinds, local, results, diff.unconfirmed(), now, excluded, minCoverage);
             if (!carried.isEmpty()) {
                 List<String> reasons = new ArrayList<>(verdict.reasons());
-                reasons.add("部品の検査だけの回です。ほかの確認は前の結果を使っています (" + String.join("、", old) + ")");
+                reasons.add("コンポーネントの検査だけの回です。ほかの確認は前の結果を使っています (" + String.join("、", old) + ")");
                 verdict = new Verdict(verdict.outcome(), reasons, verdict.checks(), verdict.notApplicable(),
                         verdict.severityCounts(), verdict.policyVersion());
             }

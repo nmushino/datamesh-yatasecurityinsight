@@ -30,7 +30,7 @@ public final class ZapRules {
     private static final String SOURCE = "https://github.com/zaproxy/zap-extensions/releases/download/";
     private static final long MAX_SIZE = 50_000_000;
 
-    /** 公開版の1つ。 */
+    /** 公開バージョンの1つ。 */
     public record Release(String name, String version, String file, String url, long size, String sha256) {}
 
     /** 画面に出す1行。installed と latest は、分からなければ null。 */

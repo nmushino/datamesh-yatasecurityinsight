@@ -26,8 +26,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 外から分かる技術の解析。応答のヘッダー、HTML、同じサイトの JavaScript を GET で読み、部品と版を見つける。
- * 版が分かった JavaScript の部品は、Trivy で公表済みの脆弱性と照合する。別のサイトへは要求を送らない。
+ * 外から分かる技術の解析。応答のヘッダー、HTML、同じサイトの JavaScript を GET で読み、コンポーネントとバージョンを見つける。
+ * バージョンが分かった JavaScript のコンポーネントは、Trivy で公表済みの脆弱性と照合する。別のサイトへは要求を送らない。
  */
 public final class TechScan {
 
@@ -36,7 +36,7 @@ public final class TechScan {
     private static final int MAX_SCRIPTS = 30;
     private static final int MAX_BYTES = 3_000_000;
 
-    /** @param name npm の部品は npm の名前。version は分からなければ空 */
+    /** @param name npm のコンポーネントは npm の名前。version は分からなければ空 */
     public record Technology(String name, String version, boolean npm, String evidence) {}
 
     private record Signature(String name, boolean npm, Pattern pattern) {
@@ -47,7 +47,7 @@ public final class TechScan {
 
     private static final String VERSION = "(\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.]+)?)";
 
-    /** JavaScript の本文にある、版を書いた目印。 */
+    /** JavaScript の本文にある、バージョンを書いた目印。 */
     private static final List<Signature> SCRIPTS = List.of(
             new Signature("jquery", true, "(?:jQuery (?:JavaScript Library )?v|jquery:\\s*\")" + VERSION),
             new Signature("jquery-ui", true, "jQuery UI - v" + VERSION),
@@ -68,7 +68,7 @@ public final class TechScan {
             new Signature("swiper", true, "Swiper " + VERSION),
             new Signature("htmx.org", true, "htmx[\\s\\S]{0,200}?version\\s*:\\s*[\"']" + VERSION));
 
-    /** CDN の URL とファイル名から分かる版。 */
+    /** CDN の URL とファイル名から分かるバージョン。 */
     private static final List<Pattern> URLS = List.of(
             Pattern.compile("/npm/((?:@[a-z0-9-]+/)?[a-z0-9._-]+)@" + VERSION),
             Pattern.compile("unpkg\\.com/((?:@[a-z0-9-]+/)?[a-z0-9._-]+)@" + VERSION),
@@ -155,7 +155,7 @@ public final class TechScan {
         for (Signature signature : SCRIPTS) {
             Matcher m = signature.pattern().matcher(body);
             if (m.find()) {
-                add(found, signature.name(), m.group(1), signature.npm(), path + " の中の版の記述");
+                add(found, signature.name(), m.group(1), signature.npm(), path + " の中のバージョンの記述");
             }
         }
     }
@@ -223,8 +223,8 @@ public final class TechScan {
     }
 
     /**
-     * 見つけた技術の結果を作る。版の分かった npm の部品は Trivy で調べる。
-     * subjects は「名前 タブ 版 タブ 根拠」。
+     * 見つけた技術の結果を作る。バージョンの分かった npm のコンポーネントは Trivy で調べる。
+     * subjects は「名前 タブ バージョン タブ 根拠」。
      */
     public static EngineResult result(String trivy, boolean offline, String target, List<Technology> found, String mode)
             throws IOException {
@@ -244,13 +244,13 @@ public final class TechScan {
         String version = "1";
         String feed = null;
         if (components.isEmpty()) {
-            check = new CheckResult("TECH-VULN", Status.NOT_RUN, "版の分かる部品が見つかりません");
+            check = new CheckResult("TECH-VULN", Status.NOT_RUN, "バージョンの分かるコンポーネントが見つかりません");
         } else {
             EngineResult scanned = Trivy.files(trivy, offline, target, Map.of("external.cdx.json", sbom.toString()), null,
                     mode);
             for (Finding f : scanned.findings()) {
                 findings.add(Finding.of(ENGINE, "TECH-VULN", f.severity(),
-                        "tech://" + f.evidence().get("component"), "画面で使う部品に公表済みの脆弱性がある", f.evidence()));
+                        "tech://" + f.evidence().get("component"), "画面で使うコンポーネントに公表済みの脆弱性がある", f.evidence()));
             }
             Status status = scanned.checks().get(0).status();
             check = status == Status.ERROR ? new CheckResult("TECH-VULN", Status.ERROR, scanned.checks().get(0).reason())

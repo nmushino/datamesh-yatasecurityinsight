@@ -75,7 +75,7 @@ public final class Judge {
         for (String severity : List.of("HIGH", "MEDIUM", "LOW")) {
             counts.put(severity, 0);
         }
-        // 道具をまたいだ同じ部品の同じ CVE は、1件に数える。重要度は高い方
+        // 道具をまたいだ同じコンポーネントの同じ CVE は、1件に数える。重要度は高い方
         int duplicates = 0;
         Map<String, Map<String, List<String>>> same = new LinkedHashMap<>();
         for (EngineResult r : results) {

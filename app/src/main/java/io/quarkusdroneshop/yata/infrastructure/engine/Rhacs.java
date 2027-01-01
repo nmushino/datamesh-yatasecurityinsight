@@ -45,7 +45,7 @@ public final class Rhacs {
                 default -> throw new IllegalArgumentException("知らない重要度です");
             };
             Finding f = Finding.of(ENGINE, "CONTAINER-VULN", severity, "pkg://" + component,
-                    "部品に公表済みの脆弱性がある", evidence);
+                    "コンポーネントに公表済みの脆弱性がある", evidence);
             if (findings.stream().noneMatch(o -> o.fingerprint().equals(f.fingerprint()))) {
                 findings.add(f);
             }

@@ -12,7 +12,7 @@ public record Finding(String checkId, String severity, String location, String s
 
     public static Finding of(String engine, String checkId, String severity, String location, String summary,
                              Map<String, Object> evidence) {
-        // 利用者、部品、CVE が違えば、同じ場所でも別の指摘。版は含めない
+        // 利用者、コンポーネント、CVE が違えば、同じ場所でも別の指摘。バージョンは含めない
         StringBuilder parts = new StringBuilder(String.join("\n", engine, checkId, location));
         for (String name : new String[] {"principal", "component", "cve"}) {
             Object value = evidence.get(name);

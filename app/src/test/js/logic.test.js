@@ -96,7 +96,7 @@ test('影響シミュレーション: 規模を切り替えて戻しても、入
   assert.strictEqual(state.values.resp.who, '担当A');
 });
 
-test('共通ライブラリは、使っている対象が多い順に並び、CVE を重ねて数えない', () => {
+test('共通コンポーネントは、使っている対象が多い順に並び、CVE を重ねて数えない', () => {
   const list = Logic.libraries([{ target: 'a', name: 'core', grp: 'org.x', version: '1', purl: 'pkg:maven/org.x/core@1' },
     { target: 'b', name: 'zlib', version: '2' }], [
     { target: 'b', component: 'org.x:core', cve: 'CVE-1', severity: 'HIGH', installed: '1' },

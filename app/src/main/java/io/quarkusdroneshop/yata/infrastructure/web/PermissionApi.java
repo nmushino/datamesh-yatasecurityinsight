@@ -271,7 +271,7 @@ public class PermissionApi {
         db.update("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 Permissions.key(name), versions.toString());
         db.update("DELETE FROM setting WHERE key = ?", "permdraft:" + name);
-        db.audit(caller.name(), "権限の表の確定", name, "版 " + versions.size());
+        db.audit(caller.name(), "権限の表の確定", name, "バージョン " + versions.size());
     }
 
     private PostgresScan.Config postgres(Map<String, Object> target) {

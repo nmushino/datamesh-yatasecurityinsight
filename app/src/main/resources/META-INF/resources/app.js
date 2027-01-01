@@ -188,7 +188,7 @@ function toolsCard(t, me) {
         '負荷中の確認を始める')),
     h('a', { class: 'button', href: `/api/targets/${t.name}/evidence` }, '証跡をダウンロード')),
   load && h('p', { class: 'muted' }, '負荷中の確認: 先に Gangi などで負荷を流してから始めます。「API の試験」に保存した API を、決めた時間くり返し参照し、拒否が続くかを確かめます。負荷はここでは作りません。'),
-  h('p', { class: 'muted' }, '証跡: 権限の表の版と承認者、最新の診断で試した組、判定、除外、修正の連絡をまとめた JSON です。値は含みません。'),
+  h('p', { class: 'muted' }, '証跡: 権限の表のバージョンと承認者、最新の診断で試した組、判定、除外、修正の連絡をまとめた JSON です。値は含みません。'),
   out);
 }
 
@@ -364,7 +364,7 @@ function screenCards(r) {
   const screens = r.results.flatMap(x => x.coverage && x.coverage.screens || []).sort((a, b) => byScreen(a.path, b.path));
   if (!screens.length) return [];
   const columns = [['WEB-HEADERS', 'ヘッダー'], ['WEB-CLICKJACKING', '枠'], ['WEB-COOKIE', 'Cookie'], ['WEB-PII', '個人情報'],
-    ['WEB-SERVER-VERSION', '版'], ['WEB-ERROR-DISPLAY', 'エラー'], ['WEB-JS-LIB', 'JS部品'], ['WEB-OTHER', 'その他']];
+    ['WEB-SERVER-VERSION', 'バージョン'], ['WEB-ERROR-DISPLAY', 'エラー'], ['WEB-JS-LIB', 'JSコンポーネント'], ['WEB-OTHER', 'その他']];
   const verdict = r.verdict;
   const open = r.findings.filter(f => f.diff !== 'resolved').map(f => f.finding);
   const reported = r.findings.filter(f => f.fix && f.diff !== 'resolved').map(f => f.finding);
@@ -377,7 +377,7 @@ function screenCards(r) {
     return h('span', { class: 's ' + (ran ? 'OK' : 'NONE'), title: ran ? '指摘なし' : '調べていません' }, ran ? '○' : '−');
   };
   const { byPath, roots, children } = screenTree(screens);
-  // OS や部品の指摘は画面に結び付かないので、表の下に分けて出す
+  // OS やコンポーネントの指摘は画面に結び付かないので、表の下に分けて出す
   const others = r.findings.filter(f => f.diff !== 'resolved' && !f.finding.location.startsWith('web://'));
   return [
     card('画面の一覧と評価表', h('p', { class: 'muted' }, '高・中・低は、その画面の指摘の最も高い重要度。○ は指摘なし、− は調べていません。'),
@@ -660,7 +660,7 @@ const pages = {
       const end = expected ? Math.max(Date.now(), start + expected * 1000) : null;
       free = end || free;
       const steps = [...(j.web ? ['所有の確認', '診断の準備', 'リンクの巡回', 'ブラウザで巡回', '# の画面を開く', '指摘の解析', '結果のまとめ'] : []),
-        ...(j.image ? ['部品の検査', '署名の確認'] : []), ...(j.mcp ? ['MCP の試験'] : []), ...(j.postgres ? ['Postgres の試験'] : []), ...(j.iceberg ? ['Iceberg の試験'] : []), ...(j.kafka ? ['Kafka の試験'] : []), '判定'];
+        ...(j.image ? ['コンポーネントの検査', '署名の確認'] : []), ...(j.mcp ? ['MCP の試験'] : []), ...(j.postgres ? ['Postgres の試験'] : []), ...(j.iceberg ? ['Iceberg の試験'] : []), ...(j.kafka ? ['Kafka の試験'] : []), '判定'];
       const at = running ? steps.indexOf(j.stage) : -1;
       const plan = !expected ? '完了予定: 初めての対象のため、まだ分かりません'
         : running && elapsed > expected ? `完了予定: 過去の平均 (${duration(expected)}) を過ぎています`
@@ -699,7 +699,7 @@ const pages = {
     const covered = r.results.map(x => x.coverage).find(Boolean);
     const count = d => r.findings.filter(f => f.diff === d).length;
     const order = { HIGH: 0, MEDIUM: 1, LOW: 2 };
-    // 同じ部品の同じ CVE を複数の道具が指摘した行は、重い方の1行にまとめて、道具の名前を並べる
+    // 同じコンポーネントの同じ CVE を複数の道具が指摘した行は、重い方の1行にまとめて、道具の名前を並べる
     const merged = new Map();
     for (const f of [...r.findings].sort((a, b) => order[a.finding.severity] - order[b.finding.severity])) {
       const e = f.finding.evidence;
@@ -741,7 +741,7 @@ const pages = {
         r.operates && r.findings.some(f => f.finding.evidence.cve) && h('a', { class: 'button', href: `/api/runs/${r.id}/vex` }, 'VEX (OpenVEX)')),
       rename,
       r.name && h('p', {}, `対象: ${r.target}`),
-      h('p', { class: 'muted' }, `${time(r.evaluated_at)} 判定、ルールの版 ${r.policy_version}` +
+      h('p', { class: 'muted' }, `${time(r.evaluated_at)} 判定、ルールのバージョン ${r.policy_version}` +
         (covered ? `、見つけた${covered.total}画面のうち${covered.examined}画面を調べました` : '')),
       h('section', { class: 'verdict ' + tone }, h('strong', {}, OUTCOME[r.outcome]), reasonList(v.reasons, tone)),
       card(null, h('div', { class: 'counts' },
@@ -749,8 +749,8 @@ const pages = {
         Object.entries(DIFF).map(([k, t]) => h('span', {}, t, h('b', {}, count(k)))))),
       r.operates && rows.length > 0 && advice(r.id),
       r.results.some(x => x.engine === 'tech' && x.subjects.length) && card('使われている技術 (外から分かる範囲)',
-        table(['名前', '版', '分かった根拠'], r.results.find(x => x.engine === 'tech').subjects.map(line => line.split('\t'))),
-        h('p', { class: 'muted' }, '版を出していない部品と、サーバー側の部品のほとんどは、外からは分かりません。版の分かった JavaScript の部品だけを、公表済みの脆弱性と照合します。')),
+        table(['名前', 'バージョン', '分かった根拠'], r.results.find(x => x.engine === 'tech').subjects.map(line => line.split('\t'))),
+        h('p', { class: 'muted' }, 'バージョンを出していないコンポーネントと、サーバー側のコンポーネントのほとんどは、外からは分かりません。バージョンの分かった JavaScript のコンポーネントだけを、公表済みの脆弱性と照合します。')),
       r.operates && r.results.some(x => x.engine === 'mcp-probe' && x.subjects.length) && card('MCP のツールの定義',
         h('p', { class: 'muted' }, 'この結果の定義を承認すると、次の診断から、定義が変わったツールと増えたツールを指摘します。'),
         form([], 'この定義を承認する', () => api(`/runs/${r.id}/mcp-pin`, 'POST'))),
@@ -806,6 +806,8 @@ const pages = {
     const [saved, components] = await Promise.all([api('/loss'), api('/components')]);
     let state = saved.state || Loss.initial();
     let note = '';
+    // 参考値から条件を反映した CVE。条件を手で変えたら外す
+    let applied = '';
     const canSave = me.admin || me.operator;
     const root = h('div', { class: 'stack' });
     const results = h('div', { 'aria-live': 'polite' });
@@ -828,13 +830,14 @@ const pages = {
       h('p', {}, `直さない場合の年間確率 (普通) ${Loss.percent(Math.min(1, Number(state.values.pu.v[1]) / 100 || 0))} → ${Loss.percent(b.pu)}。`
         + `損得が分かれる年間確率 ${b.breakEven <= 1 ? Loss.percent(b.breakEven) : '100%超'}。`
         + `${state.years}年間に1回以上起きる確率は、直さない ${Loss.percent(b.hitUnfixed)}、直す ${Loss.percent(b.hitFixed)}`));
-      references.replaceChildren(table(['ライブラリ', '深刻度', '悪用の状況', '修正済みの版', '影響する条件', '年間確率', '直す場合の損益', '試算'],
+      references.replaceChildren(table(['コンポーネント', '深刻度', '悪用の状況', '修正済みのバージョン', '影響する条件', '年間確率', '直す場合の損益', '試算'],
         Loss.LIBRARIES.map(([name, cve, score, status, fixed, when, flags, reachable]) => {
           const on = [...flags, ...(reachable && state.conditions.net.on ? ['net'] : [])];
           const r = Loss.calc(state, 1, on.reduce((a, k) => a + Number(state.conditions[k].points || 0), 0));
           return [h('span', {}, h('b', {}, name), ' ', cveRef(cve)), score, status, fixed, when, Loss.percent(r.pu),
             h('b', { class: r.net >= 0 ? 'gain' : 'lose' }, Loss.signed(r.net)),
-            h('button', { type: 'button', onclick: () => apply(flags) }, '入れる')];
+            h('button', { type: 'button', class: 'nowrap' + (applied === cve ? ' on' : ''), 'aria-pressed': String(applied === cve),
+              onclick: () => apply(name, cve, flags) }, applied === cve ? '反映中' : '条件に反映')];
         })));
       const left = Loss.ITEMS.filter(([k]) => state.values[k].st === '仮').length;
       const problems = Loss.ITEMS.flatMap(([k, name]) => {
@@ -846,9 +849,12 @@ const pages = {
     }
 
     // 条件だけを写す。インターネットから届くかは、利用者の選択を残す
-    function apply(flags) {
+    function apply(name, cve, flags) {
       for (const k of ['kev', 'epss', 'noauth']) state.conditions[k].on = flags.includes(k);
+      applied = cve;
       draw();
+      // 変わる条件と結果は画面の外にあるので、その場で知らせる
+      say(translated(`${name} の条件を反映しました。普通の場合の直す損益は ${Loss.signed(Loss.calc(state, 1).net)} です`));
     }
 
     function row(key, name, unit) {
@@ -862,10 +868,10 @@ const pages = {
         input(x.who, `${name} 担当`, v => { x.who = v; changed(); }, 'text'), x.at || '-'];
     }
 
-    // 部品の検査で見つけた脆弱性。悪用の状況は調べていないので、条件は自分で選ぶ
-    const found = () => card('診断で見つかった脆弱性', table(['重要度', '部品', 'CVE', '対象'],
+    // コンポーネントの検査で見つけた脆弱性。悪用の状況は調べていないので、条件は自分で選ぶ
+    const found = () => card('診断で見つかった脆弱性', table(['重要度', 'コンポーネント', 'CVE', '対象'],
       components.slice(0, 50).map(c => [badge(c.severity), c.component || '-', cveRef(c.cve), link('#target/' + c.target, c.target)]),
-      '部品の指摘はありません (イメージの対象を診断すると出ます)'),
+      'コンポーネントの指摘はありません (イメージの対象を診断すると出ます)'),
     h('p', { class: 'muted' }, '悪用の状況 (KEV、EPSS) は自動では調べません。CVE を確かめて、下の条件を選んでください。'));
 
     function draw() {
@@ -881,20 +887,20 @@ const pages = {
         card('悪用されやすい脆弱性の条件', h('p', { class: 'muted' }, '当てはまる条件を選ぶと、直さない場合の年間確率が上がります。足すポイントは仮の値です。'),
           h('div', { class: 'conditions' }, Loss.CONDITIONS.map(([k, label]) => {
             const c = state.conditions[k];
-            return h('div', {}, toggle(c.on, label, () => { c.on = !c.on; draw(); }),
+            return h('div', {}, toggle(c.on, label, () => { c.on = !c.on; applied = ''; draw(); }),
               h('label', { class: 'small' }, '足すポイント', input(c.points, `${label} 足すポイント`, v => { c.points = v; })));
           }))),
-        card('ライブラリの参考値', h('p', { class: 'muted' },
-          'その脆弱性が1つ残っていた場合の試算です。上の結果には影響しません。公開情報の参考値 (2026-12-30 時点) で、EPSS は日々変わります。'), references),
+        card('コンポーネントの参考値', h('p', { class: 'muted' },
+          'その脆弱性が1つ残っていた場合の試算です。「条件に反映」を押すと、その条件が上の「悪用されやすい脆弱性の条件」と結果に入ります。公開情報の参考値 (2026-12-30 時点) で、EPSS は日々変わります。'), references),
         card(null, link('#admin/loss', '試算に使う値を変える'))];
-      // 保存するたびに版が残る。呼び出しただけでは、保存しない
-      const versions = card('保存した版', table(['版', '名前', '保存日時', '保存した人', ''], (saved.versions || []).map(v => [String(v.no),
+      // 保存するたびにバージョンが残る。呼び出しただけでは、保存しない
+      const versions = card('保存したバージョン', table(['バージョン', '名前', '保存日時', '保存した人', ''], (saved.versions || []).map(v => [String(v.no),
         v.note || '-', time(v.saved_at), v.saved_by, h('button', { type: 'button', onclick: () => {
           state = structuredClone(v.state);
           draw();
-          say(translated(`版 ${v.no} を呼び出しました。使うには保存してください`));
+          say(translated(`バージョン ${v.no} を呼び出しました。使うには保存してください`));
         } }, '呼び出す')]), 'まだ保存していません'),
-      canSave && h('label', { class: 'small' }, '次に保存する版の名前 (任意)', h('input', { type: 'text', maxLength: 100, value: note,
+      canSave && h('label', { class: 'small' }, '次に保存するバージョンの名前 (任意)', h('input', { type: 'text', maxLength: 100, value: note,
         oninput: e => { note = e.target.value; } })));
       root.replaceChildren(...(part === 'test' ? test() : [period, values, versions]));
       update();
@@ -910,7 +916,7 @@ const pages = {
 
   async rules() {
     const r = await api('/rules');
-    return [title('ルール設定'), await ExploitCard(), card('合格の条件 (版 ' + r.version + ')', h('ul', {}, r.conditions.map(c => h('li', {}, c))),
+    return [title('ルール設定'), await ExploitCard(), card('合格の条件 (バージョン ' + r.version + ')', h('ul', {}, r.conditions.map(c => h('li', {}, c))),
       me.admin ? form([field('画面の割合の下限 (%)', 'percent', { type: 'number', min: '50', max: '100', value: r.coverageMin })],
         '下限を保存', v => api('/admin/coverage-min', 'PUT', { percent: Number(v.percent) }))
         : h('p', { class: 'muted' }, '画面の割合の下限は、管理者が変えられます。')),
@@ -921,15 +927,15 @@ const pages = {
   async schedules() {
     const [rows, targets] = await Promise.all([api('/schedules'), api('/targets')]);
     return [title('定期実行'), card(null, table(['対象', '内容', '頻度', '時刻', '登録', ''], rows.map(s => [s.target,
-      { parts: '部品の検査だけ', crawl: '巡回だけ' }[s.scope] || 'すべて',
+      { parts: 'コンポーネントの検査だけ', crawl: '巡回だけ' }[s.scope] || 'すべて',
       s.weekday ? '毎週 ' + WEEK[s.weekday] + '曜' : '毎日', s.time, s.created_by,
       button('削除', () => api('/schedules/' + s.id, 'DELETE'), 'danger')])),
       h('p', { class: 'muted' }, '予定の時刻から1時間以内に始められなければ、見送って通知します。'),
-      h('p', { class: 'muted' }, '部品の検査だけの回は、画面などの結果を前の回から使います。元の結果が7日以上前になると「判定できない」になります。'),
+      h('p', { class: 'muted' }, 'コンポーネントの検査だけの回は、画面などの結果を前の回から使います。元の結果が7日以上前になると「判定できない」になります。'),
       h('p', { class: 'muted' }, '巡回だけの回は、画面の増減を通知します。合否も指摘も変えません。')),
       (me.admin || me.operator) && card('予定の追加', form([
         choose('対象', 'target', targets.filter(t => t.status === 'ACTIVE').map(t => [t.name, t.name])),
-        choose('内容', 'scope', [['all', 'すべて'], ['parts', '部品の検査だけ'], ['crawl', '巡回だけ']]),
+        choose('内容', 'scope', [['all', 'すべて'], ['parts', 'コンポーネントの検査だけ'], ['crawl', '巡回だけ']]),
         choose('頻度', 'weekday', [['', '毎日'], ...WEEK.slice(1).map((w, i) => [i + 1, '毎週 ' + w + '曜'])]),
         field('時刻', 'time', { type: 'time', required: true, value: '02:00' })], '追加する',
         v => api('/schedules', 'POST', { target: v.target, scope: v.scope, weekday: v.weekday ? Number(v.weekday) : null, time: v.time })))];
@@ -1006,7 +1012,7 @@ const pages = {
       };
       body = [card('ZAP の検査ルール',
         h('p', { class: 'muted' }, '押した時だけ公式のリリースから取得し、大きさとハッシュ値が一覧と一致したものを、次の診断から使います。'),
-        problem ? h('p', {}, problem) : table(['ルール', '今の版', '公開版', '状態'],
+        problem ? h('p', {}, problem) : table(['ルール', '今のバージョン', '公開バージョン', '状態'],
           rules.map(r => [r.name, r.installed || '', r.latest, r.behind ? '古い' : '最新'])),
         old.length ? h('div', { class: 'actions' }, button('最新のルールを取り込む', update, 'primary')) : null)];
     } else if (tab === 'notify') {
@@ -1021,7 +1027,7 @@ const pages = {
           h('div', { class: 'actions' }, s.stopped
             ? button('停止を解除する', () => api('/admin/stop', 'POST', { stopped: false }).then(reload), 'primary')
             : button('緊急停止する', () => api('/admin/stop', 'POST', { stopped: true }).then(reload), 'danger'))), retentionCard,
-        card('エンジンと情報の日付', table(['エンジン', '版', '情報の日付', '最後の実行'],
+        card('エンジンと情報の日付', table(['エンジン', 'バージョン', '情報の日付', '最後の実行'],
           s.engines.map(e => [e.engine, e.version, time(e.feed_date), time(e.last_used)]), 'まだ実行していません')),
         card('動かし方', table(['項目', '値'], [['モード', s.mode], ['ZAP のイメージ', s.zapImage]]))];
     }
@@ -1132,12 +1138,12 @@ const SiteSecretsCard = async () => {
       '追加する', v => api('/admin/site-secrets', 'PUT', { site: v.site, names: split(v.names) })));
 };
 
-// この回の部品の指摘を、部品 (版) ごとに1行にまとめる。部品の指摘がない回には出さない
+// この回のコンポーネントの指摘を、コンポーネント (バージョン) ごとに1行にまとめる。コンポーネントの指摘がない回には出さない
 const libraryCard = async r => {
   const rows = r.findings.filter(f => ['trivy', 'rhacs', 'deps'].includes(f.engine) && f.diff !== 'resolved')
     .map(f => ({ ...f.finding.evidence, severity: f.finding.severity, due: f.record && f.record.due }))
     .filter(c => c.component);
-  // 画面が読み込んでいる弱点のある JavaScript 部品。版は場所のファイル名から読む
+  // 画面が読み込んでいる弱点のある JavaScript コンポーネント。バージョンは場所のファイル名から読む
   const web = r.findings.filter(f => f.finding.checkId === 'WEB-JS-LIB' && f.diff !== 'resolved').map(f => {
     const path = f.finding.location.replace(/^web:\/\//, '');
     const lib = Logic.jsLibrary(path);
@@ -1166,7 +1172,7 @@ const libraryCard = async r => {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(c);
   }
-  // 同じ部品を、イメージと依存ファイルの両方で調べると、同じ CVE が2回出る。1つにし、依存の情報がある方を残す
+  // 同じコンポーネントを、イメージと依存ファイルの両方で調べると、同じ CVE が2回出る。1つにし、依存の情報がある方を残す
   const unique = list => [...list.reduce((m, c) => {
     const key = c.cve || c.screen;
     return m.has(key) && !c.relation ? m : m.set(key, c);
@@ -1185,7 +1191,7 @@ const libraryCard = async r => {
     if (list.every(x => x.screen)) return '画面で読み込み';
     const c = list.find(x => x.relation === 'direct') || list.find(x => x.relation === 'indirect') || list.find(x => x.relation);
     if (!c) return h('span', { class: 'muted' }, '不明');
-    const label = { direct: '直接', indirect: '間接', os: 'OS の部品' }[c.relation];
+    const label = { direct: '直接', indirect: '間接', os: 'OS のコンポーネント' }[c.relation];
     if (!c.via) return label;
     const [first, ...rest] = c.via.split(', ');
     return h('span', { class: 'one-line', title: c.via }, label,
@@ -1199,15 +1205,15 @@ const libraryCard = async r => {
     due: list.map(c => c.due).filter(Boolean).sort()[0] }))
     .sort((a, b) => a.level - b.level || b.count[0] - a.count[0] || b.list.length - a.list.length);
   const ids = list => { const all = list.map(c => c.cve).filter(Boolean); return all.length ? h('span', { class: 'one-line' }, cveRef(all[0]), all.length > 1 ? h('span', { class: 'muted', title: all.slice(1).join('、') }, ` ほか ${all.length - 1}件`) : null) : '-'; };
-  // 直った版は1行にまとめ、元の一覧は開いて見る
+  // 直ったバージョンは1行にまとめ、元の一覧は開いて見る
   const upgrade = p => {
     const to = Logic.upgradeTo(p.first.installed, p.fixed);
-    if (!to) return h('span', { class: 'muted' }, p.list.every(c => c.screen) ? '新しい版を確かめてください' : 'まだありません');
+    if (!to) return h('span', { class: 'muted' }, p.list.every(c => c.screen) ? '新しいバージョンを確かめてください' : 'まだありません');
     return h('div', { class: 'fix-to' }, h('b', {}, `${to} 以上で解消`),
-      p.unfixed && !p.list.every(c => c.screen) ? h('span', { class: 'muted' }, `ほか ${p.unfixed}件は直った版なし`) : null,
-      p.fixed.length > 1 ? h('details', {}, h('summary', {}, `版の一覧 (${p.fixed.length})`), h('div', {}, p.fixed.join('、'))) : null);
+      p.unfixed && !p.list.every(c => c.screen) ? h('span', { class: 'muted' }, `ほか ${p.unfixed}件は直ったバージョンなし`) : null,
+      p.fixed.length > 1 ? h('details', {}, h('summary', {}, `バージョンの一覧 (${p.fixed.length})`), h('div', {}, p.fixed.join('、'))) : null);
   };
-  // 横にスクロールせずに読めるように、部品の欄に依存と画面との関連を、版の欄に直った版をまとめる
+  // 横にスクロールせずに読めるように、コンポーネントの欄に依存と画面との関連を、バージョンの欄に直ったバージョンをまとめる
   const part = p => {
     const [artifact, group] = p.first.component.split(':').reverse();
     const link = screenLink(p.list);
@@ -1218,12 +1224,12 @@ const libraryCard = async r => {
   const versions = p => h('div', { class: 'part' }, h('span', {}, p.first.installed || '-'), upgrade(p));
   const counts = p => h('span', { class: 'counts' }, [['t-bad', '高'], ['t-warn', '中'], ['t-low', '低']]
     .map(([tone, name], i) => p.count[i] ? h('span', { class: tone }, h('span', {}, name), ` ${p.count[i]}`) : null));
-  return card('ライブラリ', h('div', { class: 'findings-wide libraries' }, table(['重要度', '部品', '版', '件数', 'CVE / 期限', '年間確率 / 損益'],
+  return card('コンポーネント', h('div', { class: 'findings-wide libraries' }, table(['重要度', 'コンポーネント', 'バージョン', '件数', 'CVE / 期限', '年間確率 / 損益'],
     parts.map(p => [badge(order[p.level]), part(p), versions(p), counts(p),
       h('div', { class: 'part' }, ids(p.list), h('span', { class: 'muted' }, p.due || '-')), estimate(p.list)]))),
     h('p', { class: 'muted' }, '年間確率と損益は、参考値がある CVE だけに表示します。その脆弱性が1つ残っていた場合の試算です。'),
-    h('p', { class: 'muted' }, '「画面との関連」の「可能性」は、CVE の性質から推したものです。攻撃はしないので、実際に画面から届くかは確かめていません。表示がない部品が安全とは限りません。'),
-    h('p', { class: 'muted' }, '間接の部品は、← の右にある親の部品を上げるか、版を固定して直します。イメージの中の jar は依存の関係が分からないため、依存ファイルに pom.xml やロックファイルを登録すると表示できます。'));
+    h('p', { class: 'muted' }, '「画面との関連」の「可能性」は、CVE の性質から推したものです。攻撃はしないので、実際に画面から届くかは確かめていません。表示がないコンポーネントが安全とは限りません。'),
+    h('p', { class: 'muted' }, '間接のコンポーネントは、← の右にある親のコンポーネントを上げるか、バージョンを固定して直します。イメージの中の jar は依存の関係が分からないため、依存ファイルに pom.xml やロックファイルを登録すると表示できます。'));
 };
 
 // 依存関係のファイル (ロックファイル、SBOM) と VEX の登録。次の診断から使う
@@ -1246,7 +1252,7 @@ const dependencyCard = async name => {
     h('p', {}, state), upload(label, accept, path), registered && h('div', { class: 'actions' }, remove(path)));
   const none = text => h('span', { class: 'muted' }, text);
   return {
-    依存ファイル: panel('pom.xml、package-lock.json、requirements.txt などのロックファイルか、SBOM (.cdx.json、.spdx.json) を登録すると、次の診断で脆弱性を調べます。requirements.txt は書いてある部品だけで、間接の依存は分かりません。',
+    依存ファイル: panel('pom.xml、package-lock.json、requirements.txt などのロックファイルか、SBOM (.cdx.json、.spdx.json) を登録すると、次の診断で脆弱性を調べます。requirements.txt は書いてあるコンポーネントだけで、間接の依存は分かりません。',
       saved.files.length ? saved.files.join('、') : none('まだありません'), 'ファイルを足す', '.xml,.json,.txt,.lock,.lockfile,.mod,.yaml', 'dependencies', saved.files.length > 0),
     VEX: panel('VEX で「影響なし」などと申告された脆弱性は、指摘から外し、外した件数を確認の一覧に出します。',
       saved.vex ? 'VEX を登録しています' : none('VEX はありません'), 'VEX を登録する', '.json', 'vex', saved.vex),

@@ -6,7 +6,7 @@ import java.util.Map;
 record Guidance(String about, String impact, String fix, String cwe, String owasp) {
 
     private static final String MISCONFIG = "A05 セキュリティの設定の不備";
-    private static final String COMPONENT = "A06 脆弱で古くなった部品";
+    private static final String COMPONENT = "A06 脆弱で古くなったコンポーネント";
     private static final String ACCESS = "A01 アクセス制御の不備";
     private static final String AUTHN = "A07 識別と認証の失敗";
 
@@ -30,18 +30,18 @@ record Guidance(String about, String impact, String fix, String cwe, String owas
                     "本物の値なら、情報の漏えいになります。",
                     "画面に必要な項目だけを返し、番号は一部を伏せて表示します。テスト用の値かどうかも確かめます。",
                     "CWE-359", ACCESS)),
-            Map.entry("WEB-SERVER-VERSION", new Guidance("応答から、サーバーやソフトの版が分かります。",
-                    "版に合った既知の弱点を探す手がかりになります。", "Server や X-Powered-By のヘッダーを消すか、版を出さない設定にします。",
+            Map.entry("WEB-SERVER-VERSION", new Guidance("応答から、サーバーやソフトのバージョンが分かります。",
+                    "バージョンに合った既知の弱点を探す手がかりになります。", "Server や X-Powered-By のヘッダーを消すか、バージョンを出さない設定にします。",
                     "CWE-200", MISCONFIG)),
             Map.entry("WEB-ERROR-DISPLAY", new Guidance("エラーの画面に、内部の情報が出ています。",
                     "内部の作りが分かり、次の攻撃の手がかりになります。",
                     "利用者には一般的な文だけを出し、詳しい内容はサーバーの記録に残します。", "CWE-209", MISCONFIG)),
-            Map.entry("WEB-JS-LIB", new Guidance("既知の弱点がある JavaScript の部品を使っています。",
-                    "部品の弱点を通して、画面で不正な処理が動く恐れがあります。", "弱点が直った版に更新します。使っていなければ外します。",
+            Map.entry("WEB-JS-LIB", new Guidance("既知の弱点がある JavaScript のコンポーネントを使っています。",
+                    "コンポーネントの弱点を通して、画面で不正な処理が動く恐れがあります。", "弱点が直ったバージョンに更新します。使っていなければ外します。",
                     "CWE-1104", COMPONENT)),
-            Map.entry("CONTAINER-VULN", new Guidance("イメージの中の部品に、既知の脆弱性があります。",
+            Map.entry("CONTAINER-VULN", new Guidance("イメージの中のコンポーネントに、既知の脆弱性があります。",
                     "脆弱性によって、情報の漏えいや不正な操作につながります。",
-                    "直った版のある部品は更新し、イメージを作り直します。", "CWE-1395", COMPONENT)),
+                    "直ったバージョンのあるコンポーネントは更新し、イメージを作り直します。", "CWE-1395", COMPONENT)),
             Map.entry("API-LOAD-FAILOPEN", new Guidance("負荷がかかると、拒否すべき呼び出しが通ります。",
                     "混雑した時に、他人の情報の参照や権限のない操作ができる恐れがあります。",
                     "認可の確認に失敗した場合は拒否にします。接続の枯渇や時間切れの時の分岐を確かめます。", "CWE-636", ACCESS)),
@@ -57,7 +57,7 @@ record Guidance(String about, String impact, String fix, String cwe, String owas
                     "基準が防ごうとしている不正な操作や情報の漏えいが、起きやすくなります。",
                     "結果のルールの識別子で、SCAP Security Guide の説明と直し方を確かめます。", "CWE-16", MISCONFIG)),
             Map.entry("CONTAINER-EOL", new Guidance("サポートが終わった OS を使っています。", "新しい弱点が直されません。",
-                    "サポート中の版のベースイメージに替えます。", "CWE-1104", COMPONENT)),
+                    "サポート中のバージョンのベースイメージに替えます。", "CWE-1104", COMPONENT)),
             Map.entry("CONTAINER-SECRET", new Guidance("イメージの中に、秘密の値らしいものがあります。",
                     "イメージを取れる人が、その権限を使える恐れがあります。",
                     "値を無効にして作り直し、実行時に Secret から渡します。", "CWE-798", AUTHN)),
@@ -111,7 +111,7 @@ record Guidance(String about, String impact, String fix, String cwe, String owas
                     "設定を忘れたトピックが、そのまま公開されます。", "allow.everyone.if.no.acl.found を false にし、必要な利用者だけに ACL を付けます。", "CWE-1188", ACCESS)),
             Map.entry("KAFKA-AUTHZ-CLUSTER", new Guidance("アプリの利用者が、クラスタの管理の権限を持っています。",
                     "権限の構成を知られたり、変えられたりします。", "super.users とクラスタの ACL から、アプリの利用者を外します。", "CWE-269", ACCESS)),
-            Map.entry("KAFKA-CFG-TLS-VERSION", new Guidance("古い版の TLS を受け付けます。",
+            Map.entry("KAFKA-CFG-TLS-VERSION", new Guidance("古いバージョンの TLS を受け付けます。",
                     "通信を解読される恐れがあります。", "ssl.enabled.protocols を TLSv1.2 以上にします。", "CWE-327", "A02 暗号化の失敗")),
             Map.entry("KAFKA-CFG-HOSTNAME", new Guidance("証明書のホスト名を確かめません。",
                     "別のサーバーへのなりすましを見抜けません。", "ssl.endpoint.identification.algorithm を https にします。", "CWE-297", "A02 暗号化の失敗")),

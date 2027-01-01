@@ -157,7 +157,7 @@ public class JobRunner {
                     ((ObjectNode) config).set("kafkaExpect", Db.JSON.readTree((String) expected.get("value")));
                 }
             }
-            // 権限の表を確定してある対象は、その版を期待値にする
+            // 権限の表を確定してある対象は、そのバージョンを期待値にする
             Permissions.apply(db, target, config);
             // MCP のツールの定義を承認してあれば、比べる
             if (config.has("mcp")) {
@@ -166,12 +166,12 @@ public class JobRunner {
                     ((ObjectNode) config.path("mcp")).set("pins", Db.JSON.readTree((String) pins.get("value")));
                 }
             }
-            // 登録した VEX は、部品と依存関係の検査に使う
+            // 登録した VEX は、コンポーネントと依存関係の検査に使う
             Map<String, Object> vex = db.first("SELECT value FROM setting WHERE key = ?", "vex:" + target);
             if (vex != null) {
                 ((ObjectNode) config).set("vex", Db.JSON.readTree((String) vex.get("value")));
             }
-            // 部品の検査だけの回は、ほかの確認の結果を前の回から持ち越す
+            // コンポーネントの検査だけの回は、ほかの確認の結果を前の回から持ち越す
             List<EngineResult> carried = List.of();
             JsonNode scanned = config;
             if (partsOnly) {
@@ -432,7 +432,7 @@ public class JobRunner {
             db.update("UPDATE schedule SET last_date = ? WHERE id = ?", Date.valueOf(now.toLocalDate()), s.get("id"));
             String target = (String) s.get("target");
             if (state == Cycle.State.DUE) {
-                // すべての診断が待っていれば、部品の検査は足さない。部品の検査だけが待っていても、すべての診断は足す
+                // すべての診断が待っていれば、コンポーネントの検査は足さない。コンポーネントの検査だけが待っていても、すべての診断は足す
                 db.update("INSERT INTO job (target, requested_by, status, scope) SELECT ?, '定期実行', 'QUEUED', ? "
                         + "WHERE NOT EXISTS (SELECT 1 FROM job WHERE target = ? AND status IN ('QUEUED', 'RUNNING') "
                         + "AND scope IN ('all', ?))", target, s.get("scope"), target, s.get("scope"));

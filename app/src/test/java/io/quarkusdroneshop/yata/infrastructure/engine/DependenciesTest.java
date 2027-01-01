@@ -18,7 +18,7 @@ class DependenciesTest {
     }
 
     @Test
-    void 間接の部品は連れてきた直接の依存を示す() throws Exception {
+    void 間接のコンポーネントは連れてきた直接の依存を示す() throws Exception {
         String packages = """
                 [{"ID":"app","Name":"app","Relationship":"root","DependsOn":["a"]},
                  {"ID":"a","Name":"web","Relationship":"direct","DependsOn":["b"]},
@@ -29,7 +29,7 @@ class DependenciesTest {
     }
 
     @Test
-    void OSの部品は使っている部品を示し_情報がなければ何も足さない() throws Exception {
+    void OSのコンポーネントは使っているコンポーネントを示し_情報がなければ何も足さない() throws Exception {
         String packages = """
                 [{"ID":"curl","Name":"curl","DependsOn":["lib"]},{"ID":"lib","Name":"libcurl"}]""";
         assertEquals(Map.of("relation", "os", "via", "curl"), describe(packages, "lib"));

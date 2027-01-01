@@ -497,7 +497,7 @@ public class Api {
                                 "pkg:generic/" + name + "@" + installed))),
                         "status", "affected",
                         "action_statement", reason != null ? "リスクを受け入れて除外: " + reason
-                                : fixed.isEmpty() ? "直った版はまだありません" : fixed + " に更新する"));
+                                : fixed.isEmpty() ? "直ったバージョンはまだありません" : fixed + " に更新する"));
             }
         }
         Map<String, Object> document = new java.util.LinkedHashMap<>();
@@ -784,9 +784,9 @@ public class Api {
     @Path("/exclusions")
     public void exclude(Exclusion e) {
         caller.operated(e.target());
-        // 部品の除外は RHACS の例外を正とする
+        // コンポーネントの除外は RHACS の例外を正とする
         if ("rhacs".equals(e.engine())) {
-            throw new BadRequestException("この部品の除外は、RHACS で申請します");
+            throw new BadRequestException("このコンポーネントの除外は、RHACS で申請します");
         }
         LocalDate expires = LocalDate.parse(e.expires());
         if (e.reason() == null || e.reason().isBlank() || e.reason().length() > 1000
@@ -815,7 +815,7 @@ public class Api {
                 .stream().filter(c -> a.sees((String) c.get("site"))).toList();
     }
 
-    /** 対象ごとの、最後に作った部品の一覧 (SBOM) にあるライブラリ。 */
+    /** 対象ごとの、最後に作ったコンポーネントの一覧 (SBOM) にあるコンポーネント。 */
     @GET
     @Path("/libraries")
     public List<Map<String, Object>> libraries() {
@@ -850,7 +850,7 @@ public class Api {
         Caller.require(a.admin() || a.operator());
         String note = body.get("note") instanceof String n ? n.strip() : "";
         if (note.length() > 100) {
-            throw new BadRequestException("版の名前は100文字までです");
+            throw new BadRequestException("バージョンの名前は100文字までです");
         }
         String value = Db.tree(Map.of("state", body.get("state"), "saved_by", caller.name())).toString();
         if (value.length() > 20_000) {
@@ -862,14 +862,14 @@ public class Api {
         db.audit(caller.name(), "影響シミュレーションの保存", null, null);
     }
 
-    /** 版を残す仕組みより前に保存した内容は、書き換えたり初期値に戻したりする前に、最初の版にする。 */
+    /** バージョンを残す仕組みより前に保存した内容は、書き換えたり初期値に戻したりする前に、最初のバージョンにする。 */
     private void keepEarlierLoss() {
         if (db.first("SELECT 1 AS found FROM setting WHERE key LIKE 'loss-version:%'") != null) {
             return;
         }
         Map<String, Object> before = db.first("SELECT value::jsonb AS saved FROM setting WHERE key = 'loss'");
         if (before != null && before.get("saved") instanceof Map<?, ?> m) {
-            saveLossVersion(m.get("state"), String.valueOf(m.get("saved_by")), "版を残す前の内容");
+            saveLossVersion(m.get("state"), String.valueOf(m.get("saved_by")), "バージョンを残す前の内容");
         }
     }
 
@@ -891,7 +891,7 @@ public class Api {
         db.audit(caller.name(), "影響シミュレーションを初期値に戻す", null, null);
     }
 
-    /** 監査に出す証跡。期待値の版と承認者、試した組、判定、除外、修正の連絡をまとめる。値は含まない。 */
+    /** 監査に出す証跡。期待値のバージョンと承認者、試した組、判定、除外、修正の連絡をまとめる。値は含まない。 */
     @GET
     @Path("/targets/{name}/evidence")
     public Response evidence(@PathParam("name") String name) {
@@ -968,7 +968,7 @@ public class Api {
         }
         if (scope.equals("parts") && db.first("SELECT 1 FROM target WHERE name = ? AND config -> 'image' IS NOT NULL",
                 s.target()) == null) {
-            throw new BadRequestException("部品の検査は、イメージのある対象だけです");
+            throw new BadRequestException("コンポーネントの検査は、イメージのある対象だけです");
         }
         if (scope.equals("crawl") && db.first("SELECT 1 FROM target WHERE name = ? AND config -> 'web' IS NOT NULL",
                 s.target()) == null) {
@@ -979,7 +979,7 @@ public class Api {
         db.update("INSERT INTO schedule (target, weekday, time, last_date, created_by, scope) "
                 + "VALUES (?, ?, ?, ?, ?, ?)",
                 s.target(), s.weekday(), time.toString(), Date.valueOf(last), caller.name(), scope);
-        db.audit(caller.name(), "定期実行の登録", s.target(), time + Map.of("all", "", "parts", " 部品の検査", "crawl", " 巡回").get(scope));
+        db.audit(caller.name(), "定期実行の登録", s.target(), time + Map.of("all", "", "parts", " コンポーネントの検査", "crawl", " 巡回").get(scope));
     }
 
     @DELETE

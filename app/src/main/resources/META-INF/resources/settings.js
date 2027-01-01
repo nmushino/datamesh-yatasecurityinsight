@@ -156,7 +156,7 @@ const Editor = (() => {
       usernameEnv: 'YATA_SECRET_DUMMY_USER', passwordEnv: 'YATA_SECRET_DUMMY_PASSWORD', excludes: '/logout ログアウトする' };
     const sample = () => Object.entries(examples).forEach(([k, v]) => { if (!boxes[k].value.trim()) boxes[k].value = v; });
     // Git は、画面の診断を補う任意の項目。同じ欄の下に置く
-    groups.web.append(part('ソースコード (任意。渡すと、依存する部品と秘密情報も調べます)',
+    groups.web.append(part('ソースコード (任意。渡すと、依存するコンポーネントと秘密情報も調べます)',
       hint(text('repoUrl', 'Git リポジトリの URL', repo.url, { placeholder: 'https://github.com/組織/名前' }), 'https だけです'),
       hint(text('repoTokenEnv', '読み取りトークンの環境変数', repo.tokenEnv, secret), '非公開のリポジトリだけ')));
     groups.web.prepend(h('div', { class: 'sample' },
@@ -230,7 +230,7 @@ pages.settings = async function (name) {
         parts.find(p => p[0] === 'iceberg')[1].add(found);
         say(translated('表を足しました。読んでよい役割を選んでから保存してください'));
       }, false) }, 'Iceberg のカタログから表を読み込む')),
-      h('p', { class: 'muted' }, '権限の表を確定してある対象は、表の読み書きはその版を使います。列と行の制限は、ここの指定を使います。'),
+      h('p', { class: 'muted' }, '権限の表を確定してある対象は、表の読み書きはそのバージョンを使います。列と行の制限は、ここの指定を使います。'),
       saveTests()];
   } else {
     panels['環境設定'] = [h('p', {}, 'Postgres、Iceberg、MCP、BOLA の試験は、検証環境の対象だけで設定できます。')];
@@ -320,7 +320,7 @@ const ConfigApproval = async name => {
   return { toggle, card: (pending || c.history.length > 0) && card('設定の変更の承認',
     pending && h('p', { class: 'warn' }, `申請中: ${pending.by} ${time(pending.at)}`),
     pending && table(['項目', '今', '申請'], Object.entries(pending.items).map(([k, v]) => [k, v.before, v.after]), '違いはありません'),
-    c.history.length > 0 && table(['版', '日時', '申請', '承認', '項目'],
+    c.history.length > 0 && table(['バージョン', '日時', '申請', '承認', '項目'],
       c.history.slice().reverse().map(v => [v.version, time(v.at), v.requestedBy, v.approvedBy, v.changed])),
     pending && h('div', { class: 'actions' },
       button('承認して使う', () => api(`/admin/targets/${name}/changes`, 'POST'), 'primary'),

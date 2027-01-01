@@ -255,7 +255,7 @@ public class DummyApi {
             }
             case "image" -> targets.put("dummy-image",
                     Map.of("image", Map.of("ref", image(data, "registry.log", "signed", 15055, "image"))));
-            // 画面と部品の両方を、1つの対象で診断する
+            // 画面とコンポーネントの両方を、1つの対象で診断する
             case "quarkus" -> targets.put("dummy-quarkus", Map.of(
                     "web", Map.of("baseUrl", "http://localhost:18530", "startPath", "/", "maxMinutes", 3,
                             "screens", List.of(), "excludes", List.of()),

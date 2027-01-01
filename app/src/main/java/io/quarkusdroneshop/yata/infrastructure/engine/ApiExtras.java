@@ -41,7 +41,7 @@ final class ApiExtras {
         checks.add(new CheckResult(check, Status.ERROR, reason));
     }
 
-    /** 手元 (ループバック) の HTTP は、練習用なので調べない。古い版の TLS を受け付けるかは調べない。 */
+    /** 手元 (ループバック) の HTTP は、練習用なので調べない。古いバージョンの TLS を受け付けるかは調べない。 */
     void tls(URI base) throws InterruptedException {
         String location = "api://" + base.getAuthority();
         if (!"https".equals(base.getScheme())) {

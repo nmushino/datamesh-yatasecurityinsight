@@ -26,7 +26,7 @@ public final class Report {
 
     private Report() {}
 
-    /** 同じ種類 (確認、ルール、部品、CVE) の指摘をまとめたもの。 */
+    /** 同じ種類 (確認、ルール、コンポーネント、CVE) の指摘をまとめたもの。 */
     private record Group(Finding first, List<String[]> places) {
         int level() {
             return LEVELS.indexOf(first.severity());
@@ -69,7 +69,7 @@ public final class Report {
         row(h, "レポート番号", number);
         row(h, "診断の開始", startedAt);
         row(h, "判定日時", evaluatedAt);
-        row(h, "ルールの版", verdict.policyVersion());
+        row(h, "ルールのバージョン", verdict.policyVersion());
         h.append("</table></section>");
 
         h.append("<h2>まとめ</h2><p class=\"verdict\">").append(text(verdict.outcome().label())).append("</p>");
@@ -117,7 +117,7 @@ public final class Report {
         for (CheckResult c : verdict.checks()) {
             row(h, c.id(), c.status().name(), c.reason() == null ? "" : c.reason());
         }
-        h.append("</table><h2>使ったエンジン</h2><table><tr><th>エンジン (版)</th><th>実行日時</th>")
+        h.append("</table><h2>使ったエンジン</h2><table><tr><th>エンジン (バージョン)</th><th>実行日時</th>")
                 .append("<th>脆弱性情報の日付</th></tr>");
         for (EngineResult r : results) {
             row(h, r.engine() + " (" + r.engineVersion() + ")", r.startedAt(),
@@ -254,7 +254,7 @@ public final class Report {
                 not.add("画面: SQL インジェクションやクロスサイトスクリプティングなどの攻撃型の試験はしていません");
                 not.add("画面: フォームの送信とボタンの操作はしていません。他の利用者のデータを見られるか (認可) も調べていません");
             } else if (r.engine().equals("trivy")) {
-                done.add("イメージ: 部品の既知の脆弱性、OS のサポート期限、秘密の値を調べました");
+                done.add("イメージ: コンポーネントの既知の脆弱性、OS のサポート期限、秘密の値を調べました");
                 not.add("イメージ: 自分で書いたプログラムの欠陥は調べていません");
             } else if (r.engine().equals("api-probe")) {
                 done.add("API: 保存した " + r.scope().size() + " 件を、役割ごとに参照 (GET) だけで呼びました");

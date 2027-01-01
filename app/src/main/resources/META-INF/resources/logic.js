@@ -1,5 +1,5 @@
 'use strict';
-// 画面の中で行う判定。画面の部品を使わないので、node でテストできる (app/src/test/js)。
+// 画面の中で行う判定。画面のコンポーネントを使わないので、node でテストできる (app/src/test/js)。
 const Logic = (() => {
   // 検知の試験の1行。時間は分。警告がなければ高、目標より遅ければ中。
   function detection(row, alert, respond) {
@@ -12,8 +12,8 @@ const Logic = (() => {
     return ['OK', '合格'];
   }
 
-  // 直った版の欄 (CVE ごとに「2.9.10.8, 2.12.7」のような形) から、今の版より上で、全部が直る最も低い版を選ぶ。
-  // CVE ごとには今の版に最も近い版を選び、その中の最も高い版にする
+  // 直ったバージョンの欄 (CVE ごとに「2.9.10.8, 2.12.7」のような形) から、今のバージョンより上で、全部が直る最も低いバージョンを選ぶ。
+  // CVE ごとには今のバージョンに最も近いバージョンを選び、その中の最も高いバージョンにする
   function upgradeTo(installed, fixes) {
     const compare = (a, b) => a.localeCompare(b, 'en', { numeric: true });
     const needed = fixes.map(text => String(text || '').split(',').map(v => v.trim()).filter(Boolean).sort(compare)
@@ -21,14 +21,14 @@ const Logic = (() => {
     return needed.sort(compare).pop() || null;
   }
 
-  // 画面が読み込んだ JavaScript の場所 (.../jquery-1.8.0.min.js) から、部品の名前と版を読む
+  // 画面が読み込んだ JavaScript の場所 (.../jquery-1.8.0.min.js) から、コンポーネントの名前とバージョンを読む
   function jsLibrary(location) {
     const file = String(location).split('?')[0].split('/').pop();
     const m = /^(.+?)[-_.@]v?(\d+(?:\.\d+)+)(?:[.-](?:min|slim))*\.js$/i.exec(file);
     return m ? { name: m[1], version: m[2] } : { name: file, version: '' };
   }
 
-  // 外から送った入力が部品に届くと突かれる CVE。届くかどうかは確かめていないので、可能性として出す
+  // 外から送った入力がコンポーネントに届くと突かれる CVE。届くかどうかは確かめていないので、可能性として出す
   const FROM_INPUT = {
     'CVE-2021-44228': '送った文字列がログに出ると突かれる',
     'CVE-2021-45046': '送った文字列がログに出ると突かれる',
@@ -167,7 +167,7 @@ const Logic = (() => {
     });
   }
 
-  // 共通ライブラリの集計。部品の一覧 (SBOM) と脆弱性の指摘を名前で合わせ、使っている対象が多い順に並べる
+  // 共通コンポーネントの集計。コンポーネントの一覧 (SBOM) と脆弱性の指摘を名前で合わせ、使っている対象が多い順に並べる
   function libraries(parts, findings) {
     const map = new Map();
     const at = name => map.get(name) || map.set(name, { name, targets: new Set(), versions: new Set(), cves: new Set(), high: 0 }).get(name);

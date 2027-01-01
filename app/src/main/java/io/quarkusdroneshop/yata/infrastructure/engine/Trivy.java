@@ -135,17 +135,17 @@ public final class Trivy {
                         evidence.put("fixed", v.path("FixedVersion").asText(""));
                         dependencies.describe(v, evidence);
                         add(findings, "DEPENDENCY-VULN", severity(v.path("Severity").asText()),
-                                "file://" + file.getKey() + "#" + component, "依存する部品に公表済みの脆弱性がある",
+                                "file://" + file.getKey() + "#" + component, "依存するコンポーネントに公表済みの脆弱性がある",
                                 evidence);
                     }
                 }
-                // 部品を1つも読めなかったファイルは、調べたことにしない
+                // コンポーネントを1つも読めなかったファイルは、調べたことにしない
                 if (packages == 0) {
                     empty.add(file.getKey());
                 }
             }
             CheckResult check = !empty.isEmpty()
-                    ? new CheckResult("DEPENDENCY-VULN", Status.ERROR, "部品を読めないファイル: " + String.join(", ", empty))
+                    ? new CheckResult("DEPENDENCY-VULN", Status.ERROR, "コンポーネントを読めないファイル: " + String.join(", ", empty))
                     : withExcluded(check("DEPENDENCY-VULN", findings), excluded);
             return new EngineResult("deps", version.path("Version").asText(),
                     version.path("VulnerabilityDB").path("UpdatedAt").asText(null), mode, startedAt, List.of(check),
@@ -158,7 +158,7 @@ public final class Trivy {
     }
 
     /**
-     * Git リポジトリの依存する部品と秘密情報を調べる。コードの欠陥は調べない。
+     * Git リポジトリの依存するコンポーネントと秘密情報を調べる。コードの欠陥は調べない。
      *
      * @param token 非公開のリポジトリを読むトークン。なければ null
      */
@@ -200,7 +200,7 @@ public final class Trivy {
                 evidence.put("fixed", v.path("FixedVersion").asText(""));
                 dependencies.describe(v, evidence);
                 add(findings, "REPO-VULN", severity(v.path("Severity").asText()), "repo://" + file + "#" + component,
-                        "依存する部品に公表済みの脆弱性がある", evidence);
+                        "依存するコンポーネントに公表済みの脆弱性がある", evidence);
             }
             for (JsonNode s : result.path("Secrets")) {
                 // Match と Code には値が入るので、読まない
@@ -209,7 +209,7 @@ public final class Trivy {
                         Map.of("component", s.path("RuleID").asText(), "line", s.path("StartLine").asInt()));
             }
         }
-        // 部品の一覧がないリポジトリは、部品を調べたことにしない
+        // コンポーネントの一覧がないリポジトリは、コンポーネントを調べたことにしない
         boolean packages = false;
         for (JsonNode result : report.path("Results")) {
             packages |= result.path("Class").asText().equals("lang-pkgs");
@@ -271,7 +271,7 @@ public final class Trivy {
                 evidence.put("fixed", v.path("FixedVersion").asText(""));
                 dependencies.describe(v, evidence);
                 add(findings, "CONTAINER-VULN", severity(v.path("Severity").asText()), "pkg://" + component,
-                        "部品に公表済みの脆弱性がある", evidence);
+                        "コンポーネントに公表済みの脆弱性がある", evidence);
             }
             for (JsonNode s : result.path("Secrets")) {
                 // Match と Code には値が入るので、読まない

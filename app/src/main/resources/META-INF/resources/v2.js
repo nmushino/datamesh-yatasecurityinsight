@@ -1,5 +1,5 @@
 'use strict';
-// 第2版の画面: ダッシュボードと試験 (権限の比較、個人情報の到達、検知、OpenAPI との照合)
+// 第2バージョンの画面: ダッシュボードと試験 (権限の比較、個人情報の到達、検知、OpenAPI との照合)
 const testTabs = tab => h('div', { class: 'tabs' }, [['authz', '権限の比較'], ['api', 'API の試験'], ['reach', '個人情報の到達試験'],
   ['detection', '検知の試験'], ['openapi', 'OpenAPI との照合'], ['paths', 'データの経路'], ['impact', '影響シミュレーション']].map(([k, t]) =>
   h('a', { href: '#tests/' + k, class: k === tab ? 'on' : null, 'aria-current': k === tab ? 'page' : null }, t)));
@@ -86,7 +86,7 @@ pages.dashboard = async () => {
     const [cls, arrow, word] = now > base * 1.1 ? ['up', '↗', '増加'] : now < base * 0.9 ? ['down', '↘', '減少'] : ['flat', '→', '維持'];
     return h('span', { class: 'direction ' + cls }, h('b', { 'aria-hidden': 'true' }, arrow), h('span', {}, word));
   };
-  // CVE があるライブラリだけを、高の多い順に出す
+  // CVE があるコンポーネントだけを、高の多い順に出す
   const libraries = Logic.libraries(packages, parts).filter(l => l.cves.length)
     .sort((a, b) => b.high - a.high || b.cves.length - a.cves.length || a.name.localeCompare(b.name));
   const cves = list => list.length === 0 ? '-' : h('details', {}, h('summary', {}, `${list.length} 件`),
@@ -95,15 +95,15 @@ pages.dashboard = async () => {
   return [title('ダッシュボード'),
     card('最新の診断の合計', h('div', { class: 'counts' }, tile('対象', targets.length), tile('高', total('HIGH'), total('HIGH') ? 'nHIGH' : null),
       tile('中', total('MEDIUM'), total('MEDIUM') ? 'nMEDIUM' : null), tile('低', total('LOW')),
-      tile('問題のあるライブラリ', new Set(parts.map(p => p.target + '/' + p.component)).size))),
+      tile('問題のあるコンポーネント', new Set(parts.map(p => p.target + '/' + p.component)).size))),
     overview,
     h('div', { class: 'side-by-side' },
   card('診断対象一覧', table(['対象', '最後の判定', '指摘', 'セキュリティリスクの推移 (直近15回)', '最近の傾向'], [...latest].sort((a, b) =>
       new Date(b.evaluated_at) - new Date(a.evaluated_at)).map(t => [link('#target/' + t.name, t.name),
       link('#runs/' + t.run_id, verdictBadge(t.outcome)), counts(t.counts), trend(t.name), direction(t.name)]), '診断の結果がまだありません')),
-      card('共通ライブラリ', table(['ライブラリ', 'CVE'],
+      card('共通コンポーネント', table(['コンポーネント', 'CVE'],
         libraries.slice(0, 20).map(l => [h('span', {}, l.name, h('small', { class: 'muted' }, l.versions.join(', '))), cves(l.cves)]),
-        'CVE のあるライブラリはありません'),
+        'CVE のあるコンポーネントはありません'),
       libraries.length > 20 && h('p', { class: 'muted' }, `ほかに ${libraries.length - 20} 件`)))];
 };
 
